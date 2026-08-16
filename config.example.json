@@ -1,0 +1,16 @@
+{
+  "detection": {
+    "minimum_length": 3,
+    "maximum_length": 32,
+    "maximum_english_zipf": 2.2,
+    "minimum_persian_zipf": 3.0,
+    "minimum_score_margin": 0.8,
+    "always_correct": [],
+    "never_correct": []
+  },
+  "windows": {
+    "switch_hotkey": "alt+shift",
+    "boundary_keys": ["space", "tab", "enter"],
+    "require_english_layout": true
+  }
+}

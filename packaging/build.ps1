@@ -24,6 +24,11 @@ if ($allowedThumbprints -notcontains $signingThumbprint) {
 
 $version = (python packaging\prepare_release.py prepare).Trim()
 if ($LASTEXITCODE -ne 0) { throw "Could not prepare release metadata." }
+if (-not $env:LANG_CHECKER_RELEASE_TAG) {
+    Write-Warning "LANG_CHECKER_RELEASE_TAG is not set; local builds are not tag-validated."
+} elseif ($env:LANG_CHECKER_RELEASE_TAG -ne "v$version") {
+    throw "Release tag $($env:LANG_CHECKER_RELEASE_TAG) does not match project version v$version."
+}
 
 python -m pip install --upgrade pyinstaller
 python -m pip install -r requirements.txt
@@ -31,8 +36,17 @@ python -m PyInstaller --clean --noconfirm packaging\lang_checker.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
 $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
-if (-not $iscc) { throw "Inno Setup iscc.exe is required on PATH." }
-& $iscc.Source "/DAppVersion=$version" "packaging\installer.iss"
+$isccPath = if ($iscc) {
+    $iscc.Source
+} else {
+    $candidates = @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+    )
+    $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $isccPath) { throw "Inno Setup ISCC.exe was not found." }
+& $isccPath "/DAppVersion=$version" "packaging\installer.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
 
 $installer = (Resolve-Path "dist\installer\LangChecker-$version-setup.exe").Path
@@ -54,6 +68,11 @@ python packaging\prepare_release.py manifest `
     --output "dist\release\update.json" `
     --base-url "https://github.com/AradPilevarJavid/lang_checker/releases/latest/download"
 if ($LASTEXITCODE -ne 0) { throw "Could not generate update manifest." }
+$manifest = Get-Content "dist\release\update.json" -Raw | ConvertFrom-Json
+if ($manifest.version -ne $version) { throw "Manifest version does not match project version." }
+if ($manifest.installer_url -notlike "*LangChecker-$version-setup.exe") {
+    throw "Manifest installer URL does not match the release installer."
+}
 
 Write-Host "Release artifacts:"
 Write-Host "  dist\release\LangChecker-$version-setup.exe"

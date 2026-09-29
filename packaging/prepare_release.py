@@ -59,6 +59,11 @@ def installer_sha256(path: Path) -> str:
 
 def write_manifest(root: Path, installer: Path, output: Path, base_url: str) -> None:
     version = project_version(root)
+    expected_name = f"LangChecker-{version}-setup.exe"
+    if installer.name != expected_name:
+        raise ValueError(
+            f"Installer must be named {expected_name!r}; got {installer.name!r}"
+        )
     if not base_url.endswith("/"):
         base_url += "/"
     filename = installer.name
@@ -67,6 +72,7 @@ def write_manifest(root: Path, installer: Path, output: Path, base_url: str) -> 
         "installer_url": base_url + filename,
         "sha256": installer_sha256(installer),
     }
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 

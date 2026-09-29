@@ -77,18 +77,48 @@ settings so certificate rotation can be reviewed explicitly.
 
 ### Future release procedure
 
-1. Update only `[project].version` in `pyproject.toml`.
-2. Confirm the signing certificate is installed and trusted on the Windows
-   release machine, and set the four `LANG_CHECKER_*` environment variables.
-3. Run `packaging\build.ps1`.
-4. Inspect `dist\release\update.json`; its version, installer filename, and
-   SHA-256 must correspond to the signed installer beside it.
-5. Create a GitHub Release whose tag matches the version, for example `v0.2.0`.
-6. Upload both `LangChecker-0.2.0-setup.exe` and `update.json` as release assets.
-   Do not rename either asset after generating the manifest.
-7. Install the release on a test machine and verify that an older installed
-   version discovers it, prompts, verifies it, exits, installs, and starts the
-   new version.
+Release automation is defined in
+`.github\workflows\release.yml`. A push of a tag matching `vMAJOR.MINOR.PATCH`
+starts the Windows release job. The workflow also supports manually rerunning
+an existing tag with `workflow_dispatch`; it always checks out that tag and
+validates it against `[project].version` in `pyproject.toml`.
+
+Configure these GitHub Actions **environment secrets** in the `release`
+environment:
+
+- `LANG_CHECKER_SIGNING_PFX_BASE64`: base64-encoded PFX containing the private
+  Authenticode signing key.
+- `LANG_CHECKER_SIGNING_PFX_PASSWORD`: password for that PFX.
+- `LANG_CHECKER_SIGN_CERT_THUMBPRINT`: normalized SHA-1 thumbprint selected for
+  signing.
+- `LANG_CHECKER_CERT_THUMBPRINTS`: semicolon- or comma-separated allowlist
+  embedded into the release and enforced by the updater.
+
+The PFX and password exist only as masked workflow secrets and an ephemeral
+runner file/certificate-store entry. They are never committed. Rotate a
+certificate by updating the environment secrets and allowlist; no updater
+source change is required. The workflow requires the selected signing
+thumbprint to be in the allowlist.
+
+For a future release:
+
+1. Change only `[project].version` in `pyproject.toml`.
+2. Commit and push the version change.
+3. Create and push the matching tag, for example `git tag v0.2.0; git push origin v0.2.0`.
+4. The workflow checks out that tag, installs Python/Inno Setup, imports the
+   signing PFX, locates the Windows SDK `signtool.exe`, and runs
+   `packaging\build.ps1`.
+5. The build generates the executable, invokes Inno Setup, signs the final
+   installer with SHA-256 and an RFC 3161 timestamp, verifies Windows reports
+   the expected trusted publisher, and generates the SHA-256 update manifest.
+6. CI independently verifies the artifact names, version, manifest URL,
+   manifest hash, and Authenticode status.
+7. CI creates the GitHub Release for the exact tag and uploads only
+   `LangChecker-<version>-setup.exe` and `update.json`.
+8. Test the published release from an older installed version. The running
+   application uses `releases/latest/download/update.json`, so the published
+   release must be the repository's latest release and the asset names must
+   not be changed.
 
 The generated `src\lang_checker\release_info.py` is a build artifact. Do not
 edit its version manually; the build regenerates it from `pyproject.toml`.

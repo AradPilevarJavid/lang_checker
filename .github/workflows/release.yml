@@ -1,0 +1,139 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to release, for example v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    environment: release
+    steps:
+      - name: Determine release tag
+        id: release
+        shell: pwsh
+        env:
+          PUSH_TAG: ${{ github.ref_name }}
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:MANUAL_TAG) { $env:MANUAL_TAG } else { $env:PUSH_TAG }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Release tag must match vMAJOR.MINOR.PATCH; received '$tag'."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate tag and authoritative version
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          if ("v$version" -ne $env:RELEASE_TAG) {
+            throw "Tag $($env:RELEASE_TAG) does not match pyproject.toml version v$version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+
+      - name: Import release signing certificate
+        shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.LANG_CHECKER_SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.LANG_CHECKER_SIGNING_PFX_PASSWORD }}
+          SIGNING_THUMBPRINT: ${{ secrets.LANG_CHECKER_SIGN_CERT_THUMBPRINT }}
+          TRUSTED_THUMBPRINTS: ${{ secrets.LANG_CHECKER_CERT_THUMBPRINTS }}
+        run: |
+          if (-not $env:SIGNING_PFX_BASE64 -or -not $env:SIGNING_PFX_PASSWORD) {
+            throw "Signing PFX secrets are not configured."
+          }
+          if (-not $env:SIGNING_THUMBPRINT -or -not $env:TRUSTED_THUMBPRINTS) {
+            throw "Signing thumbprint secrets are not configured."
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "lang-checker-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          $secure = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure | Out-Null
+          Remove-Item -LiteralPath $pfx -Force
+          $env:LANG_CHECKER_CERT_THUMBPRINTS = $env:TRUSTED_THUMBPRINTS
+          $env:LANG_CHECKER_SIGN_CERT_THUMBPRINT = $env:SIGNING_THUMBPRINT
+          "LANG_CHECKER_CERT_THUMBPRINTS=$($env:TRUSTED_THUMBPRINTS)" >> $env:GITHUB_ENV
+          "LANG_CHECKER_SIGN_CERT_THUMBPRINT=$($env:SIGNING_THUMBPRINT)" >> $env:GITHUB_ENV
+
+      - name: Locate Windows SDK signtool
+        shell: pwsh
+        run: |
+          $tool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $tool) { throw "Windows SDK signtool.exe was not found." }
+          "LANG_CHECKER_SIGNTOOL=$($tool.FullName)" >> $env:GITHUB_ENV
+          "LANG_CHECKER_TIMESTAMP_URL=https://timestamp.digicert.com" >> $env:GITHUB_ENV
+          "LANG_CHECKER_RELEASE_TAG=${{ steps.release.outputs.tag }}" >> $env:GITHUB_ENV
+
+      - name: Build, sign, and generate update manifest
+        shell: pwsh
+        run: .\packaging\build.ps1
+
+      - name: Verify release artifacts
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installer = "dist\release\LangChecker-$env:VERSION-setup.exe"
+          $manifestPath = "dist\release\update.json"
+          if (-not (Test-Path $installer) -or -not (Test-Path $manifestPath)) {
+            throw "Expected release artifacts were not produced."
+          }
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $env:VERSION) { throw "Manifest version mismatch." }
+          if ($manifest.installer_url -notlike "*LangChecker-$env:VERSION-setup.exe") {
+            throw "Manifest installer URL mismatch."
+          }
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.sha256 -ne $hash) { throw "Manifest SHA-256 mismatch." }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne "Valid") { throw "Installer signature is $($signature.Status)." }
+          if ($signature.SignerCertificate.Subject -ne "CN=Lang Checker") {
+            throw "Installer publisher subject mismatch."
+          }
+          Write-Host "Verified $installer"
+          Write-Host "SHA-256: $hash"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: pwsh
+        run: |
+          gh release create $env:TAG `
+            "dist\release\LangChecker-$env:VERSION-setup.exe" `
+            "dist\release\update.json" `
+            --verify-tag `
+            --title "Lang Checker $env:VERSION" `
+            --generate-notes

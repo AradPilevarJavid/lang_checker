@@ -3,6 +3,7 @@ import unittest
 from lang_checker.config import DetectionConfig
 from lang_checker.detector import WrongLayoutDetector
 from lang_checker.mapping import translate_english_keys
+from lang_checker.updates import UpdateManifest, is_newer
 
 
 class MappingTests(unittest.TestCase):
@@ -47,6 +48,30 @@ class DetectorTests(unittest.TestCase):
         )
         self.assertTrue(detector.analyze("lk").should_correct)
         self.assertFalse(detector.analyze("sghl").should_correct)
+
+
+class UpdateTests(unittest.TestCase):
+    def test_version_comparison(self) -> None:
+        self.assertTrue(
+            is_newer(
+                "0.1.0",
+                UpdateManifest(
+                    version="0.2.0",
+                    installer_url="https://example.invalid/app.exe",
+                    sha256="a" * 64,
+                ),
+            )
+        )
+        self.assertFalse(
+            is_newer(
+                "0.2.0",
+                UpdateManifest(
+                    version="0.2.0",
+                    installer_url="https://example.invalid/app.exe",
+                    sha256="a" * 64,
+                ),
+            )
+        )
 
 
 if __name__ == "__main__":

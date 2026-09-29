@@ -37,6 +37,51 @@ pip install -r requirements.txt
 python src\main.py
 ```
 
+## Build a user-facing Windows app
+
+The end-user distribution is a native Windows executable, not a Docker
+container. Docker is useful for reproducible build jobs, but it cannot provide
+the interactive desktop session required by the global Win32 keyboard hook and
+`SendInput`.
+
+Install PyInstaller and Inno Setup on a Windows build machine, then run:
+
+```powershell
+.\packaging\build.ps1
+```
+
+This creates `dist\LangChecker\LangChecker.exe`. Compile
+`packaging\installer.iss` with Inno Setup to create the installable
+`LangChecker-<version>-setup.exe`. The installer places the application under
+the user's local application data directory, creates a Start Menu shortcut, and
+optionally registers startup at sign-in.
+
+Packaging hides the Python source from normal users, but it is not a security
+boundary. Release installers should be Authenticode-signed before publishing.
+
+## Updates
+
+Updates should be published as new signed installers. The helper functions in
+`lang_checker.updates` support a release manifest containing:
+
+```json
+{
+  "version": "0.2.0",
+  "installer_url": "https://example.invalid/releases/LangChecker-0.2.0-setup.exe",
+  "sha256": "64-character-sha256-digest"
+}
+```
+
+The manifest and installer must be served over HTTPS. The downloaded installer
+is checksum-verified before it can be launched. In production, also verify the
+installer's Authenticode publisher identity and keep the update prompt
+user-controlled; do not silently replace a running keyboard-hook process.
+
+The updater is intentionally separate from the hook callback. A future tray or
+first-run UI can check the manifest, ask the user, download the installer, and
+launch it after the current process exits. This keeps network operations out of
+the low-level keyboard hook.
+
 Copy `config.example.json` to `config.json` to change thresholds or the switch
 shortcut. Supported shortcut components are `alt`, `shift`, `ctrl`, `win`, and
 `space`, so common values include `alt+shift`, `ctrl+shift`, and `win+space`.

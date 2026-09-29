@@ -17,6 +17,8 @@ SolidCompression=yes
 PrivilegesRequired=lowest
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
+CloseApplications=yes
+RestartApplications=yes
 
 [Tasks]
 Name: "startup"; Description: "Start Lang Checker when I sign in to Windows"; GroupDescription: "Startup options:"

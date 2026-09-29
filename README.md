@@ -99,10 +99,21 @@ reverse engineering; it authenticates the release publisher and protects the
 update installation boundary. Keep the update prompt user-controlled and do
 not silently replace a running keyboard-hook process.
 
-The updater is intentionally separate from the hook callback. A future tray or
-first-run UI can check the manifest, ask the user, download the installer, and
-launch it after the current process exits. This keeps network operations out of
-the low-level keyboard hook.
+The updater is intentionally separate from the hook callback. The current
+Windows application starts a daemon update coordinator at launch. It checks the configured
+manifest immediately and then at the configured interval (default: 24 hours).
+When a newer release is found, a Windows confirmation dialog is shown. Only an
+explicit Yes downloads the installer; after verification, a second confirmation
+closes the hook, launches the installer, and lets the installer's existing
+post-install action start the new application. Declining, unavailable updates,
+network errors, malformed manifests, failed downloads, failed verification, or
+installer launch errors leave the current application running.
+
+The default manifest endpoint is the project's GitHub release download URL.
+Set `updates.manifest_url` to another HTTPS manifest endpoint when using a
+different release channel. Set `updates.enabled` to `false` (or clear the URL)
+to disable checks. Update work runs on a daemon thread and never runs in the
+low-level keyboard-hook callback.
 
 Copy `config.example.json` to `config.json` to change thresholds or the switch
 shortcut. Supported shortcut components are `alt`, `shift`, `ctrl`, `win`, and

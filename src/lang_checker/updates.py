@@ -5,12 +5,15 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Sequence
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+from .config import UpdateConfig
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,16 @@ class VerifiedInstaller:
     path: Path
     sha256: str
     signature: AuthenticodeSignature
+
+
+class UpdateCancelled(Exception):
+    """The user declined an available update."""
+
+
+@dataclass(frozen=True)
+class UpdateCheckResult:
+    manifest: UpdateManifest | None
+    error: str | None = None
 
 
 EXPECTED_PUBLISHER_SUBJECT = "CN=Lang Checker"
@@ -237,3 +250,118 @@ def launch_installer(
     if signature != installer.signature:
         raise ValueError("Installer signature changed after verification")
     subprocess.Popen([str(installer.path)], close_fds=True)
+
+
+def _message_box(title: str, message: str, flags: int) -> int:
+    if os.name != "nt":
+        return 0
+    import ctypes
+
+    return int(ctypes.windll.user32.MessageBoxW(0, message, title, flags))
+
+
+class UpdateCoordinator:
+    """Runs update network work away from the keyboard-hook callback."""
+
+    def __init__(
+        self,
+        *,
+        current_version: str,
+        config: UpdateConfig,
+        on_install: Callable[[], None],
+        logger: Callable[[str, object], None] | None = None,
+        manifest_loader: Callable[[str], UpdateManifest] = load_manifest,
+        installer_downloader: Callable[..., VerifiedInstaller] = download_installer,
+        installer_launcher: Callable[..., None] = launch_installer,
+        prompt: Callable[[str, str, bool], bool] | None = None,
+    ) -> None:
+        self.current_version = current_version
+        self.config = config
+        self.on_install = on_install
+        self._log = logger or (lambda message, *args: None)
+        self._load_manifest = manifest_loader
+        self._download_installer = installer_downloader
+        self._launch_installer = installer_launcher
+        self._prompt = prompt or self._default_prompt
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if not self.config.enabled or not self.config.manifest_url.strip():
+            return
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(
+            target=self._run,
+            name="lang-checker-updater",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def check_once(self) -> UpdateCheckResult:
+        try:
+            manifest = self._load_manifest(self.config.manifest_url)
+            if not is_newer(self.current_version, manifest):
+                return UpdateCheckResult(None)
+            return UpdateCheckResult(manifest)
+        except (OSError, ValueError, TimeoutError) as exc:
+            return UpdateCheckResult(None, str(exc))
+
+    def _run(self) -> None:
+        interval = max(self.config.check_interval_hours, 1.0) * 3600
+        while not self._stop.is_set():
+            result = self.check_once()
+            if result.error:
+                self._log("Update check failed: %s", result.error)
+            elif result.manifest and self._offer_update(result.manifest):
+                return
+            self._stop.wait(interval)
+
+    def _offer_update(self, manifest: UpdateManifest) -> bool:
+        if not self._prompt(
+            "Lang Checker update available",
+            f"Lang Checker {manifest.version} is available. Install it now?",
+            True,
+        ):
+            return False
+        if self._stop.is_set():
+            return False
+        try:
+            installer = self._download_installer(
+                manifest,
+                expected_subject=self.config.expected_publisher_subject,
+                allowed_thumbprints=frozenset(self.config.allowed_publisher_thumbprints),
+            )
+            if not self._prompt(
+                "Ready to install Lang Checker",
+                "The verified update is ready. Lang Checker will close and restart after installation.",
+                True,
+            ):
+                return False
+            self._launch_installer(
+                installer,
+                expected_subject=self.config.expected_publisher_subject,
+                allowed_thumbprints=frozenset(self.config.allowed_publisher_thumbprints),
+            )
+            self.on_install()
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self._log("Update installation failed: %s", exc)
+            self._prompt(
+                "Lang Checker update failed",
+                f"The update could not be installed. Lang Checker will continue running.\n\n{exc}",
+                False,
+            )
+            return False
+
+    @staticmethod
+    def _default_prompt(title: str, message: str, confirm: bool) -> bool:
+        if os.name != "nt":
+            return False
+        flags = 0x00000004 if confirm else 0x00000010
+        if _message_box(title, message, flags) == 6:
+            return True
+        return False

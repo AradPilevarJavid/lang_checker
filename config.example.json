@@ -12,5 +12,12 @@
     "switch_hotkey": "alt+shift",
     "boundary_keys": ["space", "tab", "enter"],
     "require_english_layout": true
+  },
+  "updates": {
+    "enabled": true,
+    "manifest_url": "https://github.com/AradPilevarJavid/lang_checker/releases/latest/download/update.json",
+    "check_interval_hours": 24.0,
+    "expected_publisher_subject": "CN=Lang Checker",
+    "allowed_publisher_thumbprints": []
   }
 }

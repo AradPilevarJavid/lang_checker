@@ -25,9 +25,22 @@ class WindowsConfig:
 
 
 @dataclass(frozen=True)
+class UpdateConfig:
+    enabled: bool = True
+    manifest_url: str = (
+        "https://github.com/AradPilevarJavid/lang_checker/"
+        "releases/latest/download/update.json"
+    )
+    check_interval_hours: float = 24.0
+    expected_publisher_subject: str = "CN=Lang Checker"
+    allowed_publisher_thumbprints: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AppConfig:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     windows: WindowsConfig = field(default_factory=WindowsConfig)
+    updates: UpdateConfig = field(default_factory=UpdateConfig)
 
 
 T = TypeVar("T")
@@ -41,7 +54,12 @@ def _construct(cls: type[T], values: dict[str, Any]) -> T:
         raise ValueError(f"Unknown {cls.__name__} setting(s): {names}")
 
     normalized = dict(values)
-    for name in ("always_correct", "never_correct", "boundary_keys"):
+    for name in (
+        "always_correct",
+        "never_correct",
+        "boundary_keys",
+        "allowed_publisher_thumbprints",
+    ):
         if name in normalized:
             normalized[name] = tuple(normalized[name])
     return cls(**normalized)
@@ -62,10 +80,11 @@ def load_config(path: Path | None = None) -> AppConfig:
 
     if not isinstance(raw, dict):
         raise ValueError("Configuration root must be a JSON object")
-    unknown = set(raw) - {"detection", "windows"}
+    unknown = set(raw) - {"detection", "windows", "updates"}
     if unknown:
         raise ValueError(f"Unknown configuration section(s): {', '.join(sorted(unknown))}")
 
     detection = _construct(DetectionConfig, raw.get("detection", {}))
     windows = _construct(WindowsConfig, raw.get("windows", {}))
-    return AppConfig(detection=detection, windows=windows)
+    updates = _construct(UpdateConfig, raw.get("updates", {}))
+    return AppConfig(detection=detection, windows=windows, updates=updates)

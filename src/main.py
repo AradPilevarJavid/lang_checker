@@ -8,6 +8,8 @@ from pathlib import Path
 
 from lang_checker.config import load_config
 from lang_checker.detector import WrongLayoutDetector
+from lang_checker.updates import UpdateCoordinator
+from lang_checker.version import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,10 +88,19 @@ def main(argv: list[str] | None = None) -> int:
     from lang_checker.windows import WindowsKeyboardCorrector
 
     corrector = WindowsKeyboardCorrector(detector, config.windows)
+    updater = UpdateCoordinator(
+        current_version=__version__,
+        config=config.updates,
+        on_install=corrector.stop,
+        logger=logging.info,
+    )
+    updater.start()
     try:
         corrector.run()
     except KeyboardInterrupt:
         logging.info("Stopping.")
+    finally:
+        updater.stop()
     return 0
 
 

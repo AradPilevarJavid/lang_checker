@@ -2,11 +2,14 @@
 
 from .detector import Analysis, WrongLayoutDetector
 from .mapping import ENGLISH_KEY_TO_PERSIAN, translate_english_keys
+from .version import __version__
 from .updates import (
     AuthenticodeSignature,
     EXPECTED_PUBLISHER_SUBJECT,
     EXPECTED_PUBLISHER_THUMBPRINTS,
     UpdateManifest,
+    UpdateCheckResult,
+    UpdateCoordinator,
     VerifiedInstaller,
     download_installer,
     is_newer,
@@ -20,7 +23,10 @@ __all__ = [
     "ENGLISH_KEY_TO_PERSIAN",
     "WrongLayoutDetector",
     "translate_english_keys",
+    "__version__",
     "UpdateManifest",
+    "UpdateCheckResult",
+    "UpdateCoordinator",
     "AuthenticodeSignature",
     "EXPECTED_PUBLISHER_SUBJECT",
     "EXPECTED_PUBLISHER_THUMBPRINTS",

@@ -7,7 +7,16 @@ from tempfile import TemporaryDirectory
 from lang_checker.config import DetectionConfig
 from lang_checker.detector import WrongLayoutDetector
 from lang_checker.mapping import translate_english_keys
-from lang_checker.updates import UpdateManifest, is_newer, verify_authenticode_signature
+from lang_checker.updates import (
+    AuthenticodeSignature,
+    UpdateCheckResult,
+    UpdateCoordinator,
+    UpdateManifest,
+    VerifiedInstaller,
+    is_newer,
+    verify_authenticode_signature,
+)
+from lang_checker.config import UpdateConfig
 
 
 class MappingTests(unittest.TestCase):
@@ -154,6 +163,67 @@ class UpdateTests(unittest.TestCase):
                 ),
             )
         )
+
+    def test_coordinator_does_nothing_when_no_update_exists(self) -> None:
+        prompts: list[str] = []
+        coordinator = UpdateCoordinator(
+            current_version="0.2.0",
+            config=UpdateConfig(manifest_url="https://example.invalid/update.json"),
+            on_install=lambda: prompts.append("install"),
+            manifest_loader=lambda url: UpdateManifest(
+                "0.2.0", "https://example.invalid/app.exe", "a" * 64
+            ),
+            prompt=lambda title, message, confirm: prompts.append(title) or True,
+        )
+        self.assertEqual(coordinator.check_once(), UpdateCheckResult(None))
+        self.assertEqual(prompts, [])
+
+    def test_coordinator_prompts_then_stops_for_verified_update(self) -> None:
+        events: list[str] = []
+        manifest = UpdateManifest(
+            "0.2.0", "https://example.invalid/app.exe", "a" * 64
+        )
+        installer = VerifiedInstaller(
+            Path("installer.exe"),
+            "a" * 64,
+            AuthenticodeSignature(
+                "Valid", "CN=Lang Checker", "ABC123", "before", "after"
+            ),
+        )
+        coordinator = UpdateCoordinator(
+            current_version="0.1.0",
+            config=UpdateConfig(
+                manifest_url="https://example.invalid/update.json",
+                allowed_publisher_thumbprints=("ABC123",),
+            ),
+            on_install=lambda: events.append("stop"),
+            manifest_loader=lambda url: manifest,
+            installer_downloader=lambda *args, **kwargs: installer,
+            installer_launcher=lambda *args, **kwargs: events.append("launch"),
+            prompt=lambda title, message, confirm: True,
+        )
+        self.assertTrue(coordinator._offer_update(manifest))
+        self.assertEqual(events, ["launch", "stop"])
+
+    def test_coordinator_keeps_running_after_update_failure(self) -> None:
+        messages: list[str] = []
+        manifest = UpdateManifest(
+            "0.2.0", "https://example.invalid/app.exe", "a" * 64
+        )
+        coordinator = UpdateCoordinator(
+            current_version="0.1.0",
+            config=UpdateConfig(
+                manifest_url="https://example.invalid/update.json",
+                allowed_publisher_thumbprints=("ABC123",),
+            ),
+            on_install=lambda: messages.append("stop"),
+            installer_downloader=lambda *args, **kwargs: (_ for _ in ()).throw(
+                ValueError("verification failed")
+            ),
+            prompt=lambda title, message, confirm: messages.append(title) or True,
+        )
+        self.assertFalse(coordinator._offer_update(manifest))
+        self.assertEqual(messages, ["Lang Checker update available", "Lang Checker update failed"])
 
 
 if __name__ == "__main__":

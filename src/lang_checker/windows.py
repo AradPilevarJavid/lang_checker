@@ -309,12 +309,14 @@ class WindowsKeyboardCorrector:
         self._rewriting = False
         self._suppressed_keyups: set[int] = set()
         self._foreground_window: int | None = None
+        self._thread_id: int | None = None
 
     def run(self) -> None:
         # wordfreq loads its language data lazily. Warm both models before the
         # low-level hook is installed so its callback never pays that cost.
         self.detector.analyze("sghl")
 
+        self._thread_id = kernel32.GetCurrentThreadId()
         module = kernel32.GetModuleHandleW(None)
         self._hook = user32.SetWindowsHookExW(
             WH_KEYBOARD_LL, self._callback, module, 0
@@ -350,6 +352,18 @@ class WindowsKeyboardCorrector:
             if self._hook:
                 user32.UnhookWindowsHookEx(self._hook)
                 self._hook = None
+
+    def stop(self) -> None:
+        """Request the message loop to exit without changing hook behavior."""
+        if self._hook and self._thread_id:
+            user32.PostThreadMessageW.argtypes = (
+                wintypes.DWORD,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            )
+            user32.PostThreadMessageW.restype = wintypes.BOOL
+            user32.PostThreadMessageW(self._thread_id, 0x0012, 0, 0)
 
     def _mouse_hook_callback(self, code: int, message: int, data_address: int) -> int:
         if code == HC_ACTION and message != WM_MOUSEMOVE:

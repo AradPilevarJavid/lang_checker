@@ -1,5 +1,7 @@
 #define AppName "Persian Wrong-Layout Corrector"
-#define AppVersion "0.1.0"
+#ifndef AppVersion
+  #define AppVersion "0.0.0-dev"
+#endif
 #define AppPublisher "Lang Checker"
 #define AppExeName "LangChecker.exe"
 

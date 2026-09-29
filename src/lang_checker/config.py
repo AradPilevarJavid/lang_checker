@@ -5,6 +5,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, TypeVar
 
+from .release_info import PUBLISHER_SUBJECT, PUBLISHER_THUMBPRINTS
+
 
 @dataclass(frozen=True)
 class DetectionConfig:
@@ -32,8 +34,8 @@ class UpdateConfig:
         "releases/latest/download/update.json"
     )
     check_interval_hours: float = 24.0
-    expected_publisher_subject: str = "CN=Lang Checker"
-    allowed_publisher_thumbprints: tuple[str, ...] = ()
+    expected_publisher_subject: str = PUBLISHER_SUBJECT
+    allowed_publisher_thumbprints: tuple[str, ...] = PUBLISHER_THUMBPRINTS
 
 
 @dataclass(frozen=True)

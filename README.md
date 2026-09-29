@@ -47,14 +47,51 @@ the interactive desktop session required by the global Win32 keyboard hook and
 Install PyInstaller and Inno Setup on a Windows build machine, then run:
 
 ```powershell
+$env:LANG_CHECKER_CERT_THUMBPRINTS = "YOUR-40-HEX-SHA1-THUMBPRINT"
+$env:LANG_CHECKER_SIGNTOOL = "C:\Program Files (x86)\Windows Kits\10\bin\<sdk>\x64\signtool.exe"
+$env:LANG_CHECKER_SIGN_CERT_THUMBPRINT = "YOUR-40-HEX-SHA1-SIGNING-CERT-THUMBPRINT"
+$env:LANG_CHECKER_TIMESTAMP_URL = "http://timestamp.digicert.com"
 .\packaging\build.ps1
 ```
 
-This creates `dist\LangChecker\LangChecker.exe`. Compile
-`packaging\installer.iss` with Inno Setup to create the installable
-`LangChecker-<version>-setup.exe`. The installer places the application under
-the user's local application data directory, creates a Start Menu shortcut, and
-optionally registers startup at sign-in.
+`packaging\build.ps1` reads the authoritative version from `pyproject.toml`,
+generates the bundled runtime release policy, builds
+`dist\LangChecker\LangChecker.exe`, invokes Inno Setup with the same version,
+signs the final installer, and writes:
+
+- `dist\release\LangChecker-<version>-setup.exe`
+- `dist\release\update.json`
+
+The manifest contains the final signed installer's SHA-256 and the GitHub
+`releases/latest/download` URL used by the installed application. The installer
+places the application under the user's local application data directory,
+creates a Start Menu shortcut, and optionally registers startup at sign-in.
+
+The build fails before producing release artifacts if certificate thumbprints,
+`signtool.exe`, a signing certificate thumbprint, or a timestamp URL are not
+configured. `LANG_CHECKER_CERT_THUMBPRINTS` is the allowlist baked into the
+released application; it must include the certificate used to sign the
+installer. `LANG_CHECKER_SIGN_CERT_THUMBPRINT` selects the certificate from the
+Windows certificate store. They may be the same value, but are separate
+settings so certificate rotation can be reviewed explicitly.
+
+### Future release procedure
+
+1. Update only `[project].version` in `pyproject.toml`.
+2. Confirm the signing certificate is installed and trusted on the Windows
+   release machine, and set the four `LANG_CHECKER_*` environment variables.
+3. Run `packaging\build.ps1`.
+4. Inspect `dist\release\update.json`; its version, installer filename, and
+   SHA-256 must correspond to the signed installer beside it.
+5. Create a GitHub Release whose tag matches the version, for example `v0.2.0`.
+6. Upload both `LangChecker-0.2.0-setup.exe` and `update.json` as release assets.
+   Do not rename either asset after generating the manifest.
+7. Install the release on a test machine and verify that an older installed
+   version discovers it, prompts, verifies it, exits, installs, and starts the
+   new version.
+
+The generated `src\lang_checker\release_info.py` is a build artifact. Do not
+edit its version manually; the build regenerates it from `pyproject.toml`.
 
 Packaging hides the Python source from normal users, but it is not a security
 boundary. Release installers should be Authenticode-signed before publishing.
@@ -84,9 +121,10 @@ Release prerequisites:
 
 - Obtain an Authenticode code-signing certificate whose subject is exactly the
   configured publisher subject.
-- Add the certificate's normalized SHA-1 thumbprint to
-  `EXPECTED_PUBLISHER_THUMBPRINTS` before building the release. This is a
-  deliberate trust anchor; the default empty set means updates are rejected.
+- Set the certificate's normalized SHA-1 thumbprint in
+  `LANG_CHECKER_CERT_THUMBPRINTS` before building the release. The build embeds
+  it in the application as a deliberate trust anchor; the development default
+  is empty and rejects updates.
 - Sign the final installer after building it, for example with Microsoft's
   `signtool.exe`, using a certificate-backed key and a timestamp authority.
 - Publish the signed installer and its SHA-256 digest only after signing.

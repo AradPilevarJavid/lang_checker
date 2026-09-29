@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from .config import UpdateConfig
+from .release_info import PUBLISHER_SUBJECT, PUBLISHER_THUMBPRINTS
 
 
 @dataclass(frozen=True)
@@ -49,8 +50,8 @@ class UpdateCheckResult:
     error: str | None = None
 
 
-EXPECTED_PUBLISHER_SUBJECT = "CN=Lang Checker"
-EXPECTED_PUBLISHER_THUMBPRINTS: frozenset[str] = frozenset()
+EXPECTED_PUBLISHER_SUBJECT = PUBLISHER_SUBJECT
+EXPECTED_PUBLISHER_THUMBPRINTS: frozenset[str] = frozenset(PUBLISHER_THUMBPRINTS)
 
 
 def _version_key(version: str) -> tuple[int, ...]:

@@ -94,9 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         on_install=corrector.stop,
         logger=logging.info,
     )
-    updater.start()
     try:
-        corrector.run()
+        corrector.run(on_ready=updater.start)
     except KeyboardInterrupt:
         logging.info("Stopping.")
     finally:

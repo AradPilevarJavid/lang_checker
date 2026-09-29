@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import logging
 from ctypes import wintypes
+from typing import Callable
 
 from .config import WindowsConfig
 from .detector import WrongLayoutDetector
@@ -311,7 +312,7 @@ class WindowsKeyboardCorrector:
         self._foreground_window: int | None = None
         self._thread_id: int | None = None
 
-    def run(self) -> None:
+    def run(self, *, on_ready: Callable[[], None] | None = None) -> None:
         # wordfreq loads its language data lazily. Warm both models before the
         # low-level hook is installed so its callback never pays that cost.
         self.detector.analyze("sghl")
@@ -336,6 +337,8 @@ class WindowsKeyboardCorrector:
             "+".join(self.config.boundary_keys),
             self.config.switch_hotkey,
         )
+        if on_ready is not None:
+            on_ready()
         message = wintypes.MSG()
         try:
             result = user32.GetMessageW(ctypes.byref(message), None, 0, 0)

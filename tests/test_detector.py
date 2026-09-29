@@ -194,7 +194,6 @@ class UpdateTests(unittest.TestCase):
             current_version="0.1.0",
             config=UpdateConfig(
                 manifest_url="https://example.invalid/update.json",
-                allowed_publisher_thumbprints=("ABC123",),
             ),
             on_install=lambda: events.append("stop"),
             manifest_loader=lambda url: manifest,
@@ -212,10 +211,7 @@ class UpdateTests(unittest.TestCase):
         )
         coordinator = UpdateCoordinator(
             current_version="0.1.0",
-            config=UpdateConfig(
-                manifest_url="https://example.invalid/update.json",
-                allowed_publisher_thumbprints=("ABC123",),
-            ),
+            config=UpdateConfig(manifest_url="https://example.invalid/update.json"),
             on_install=lambda: messages.append("stop"),
             installer_downloader=lambda *args, **kwargs: (_ for _ in ()).throw(
                 ValueError("verification failed")

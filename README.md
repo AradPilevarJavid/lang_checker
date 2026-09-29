@@ -122,6 +122,10 @@ For a future release:
 
 The generated `src\lang_checker\release_info.py` is a build artifact. Do not
 edit its version manually; the build regenerates it from `pyproject.toml`.
+Do not add publisher subjects or certificate thumbprints to `config.json`;
+those trust anchors are release metadata embedded in the executable. User
+configuration should only control whether checks are enabled, their interval,
+and the manifest channel.
 
 Packaging hides the Python source from normal users, but it is not a security
 boundary. Release installers should be Authenticode-signed before publishing.

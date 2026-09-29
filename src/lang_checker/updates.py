@@ -333,8 +333,8 @@ class UpdateCoordinator:
         try:
             installer = self._download_installer(
                 manifest,
-                expected_subject=self.config.expected_publisher_subject,
-                allowed_thumbprints=frozenset(self.config.allowed_publisher_thumbprints),
+                expected_subject=EXPECTED_PUBLISHER_SUBJECT,
+                allowed_thumbprints=EXPECTED_PUBLISHER_THUMBPRINTS,
             )
             if not self._prompt(
                 "Ready to install Lang Checker",
@@ -344,8 +344,8 @@ class UpdateCoordinator:
                 return False
             self._launch_installer(
                 installer,
-                expected_subject=self.config.expected_publisher_subject,
-                allowed_thumbprints=frozenset(self.config.allowed_publisher_thumbprints),
+                expected_subject=EXPECTED_PUBLISHER_SUBJECT,
+                allowed_thumbprints=EXPECTED_PUBLISHER_THUMBPRINTS,
             )
             self.on_install()
             return True

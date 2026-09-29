@@ -5,8 +5,6 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .release_info import PUBLISHER_SUBJECT, PUBLISHER_THUMBPRINTS
-
 
 @dataclass(frozen=True)
 class DetectionConfig:
@@ -34,8 +32,6 @@ class UpdateConfig:
         "releases/latest/download/update.json"
     )
     check_interval_hours: float = 24.0
-    expected_publisher_subject: str = PUBLISHER_SUBJECT
-    allowed_publisher_thumbprints: tuple[str, ...] = PUBLISHER_THUMBPRINTS
 
 
 @dataclass(frozen=True)
@@ -60,7 +56,6 @@ def _construct(cls: type[T], values: dict[str, Any]) -> T:
         "always_correct",
         "never_correct",
         "boundary_keys",
-        "allowed_publisher_thumbprints",
     ):
         if name in normalized:
             normalized[name] = tuple(normalized[name])

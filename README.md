@@ -65,7 +65,11 @@ signs the final installer, and writes:
 The manifest contains the final signed installer's SHA-256 and the GitHub
 `releases/latest/download` URL used by the installed application. The installer
 places the application under the user's local application data directory,
-creates a Start Menu shortcut, and optionally registers startup at sign-in.
+creates a Start Menu shortcut, offers an optional desktop shortcut, and offers
+startup-at-sign-in unchecked by default. The installer registers normally in
+Windows installed-apps/programs and uses the same AppId and directory for safe
+in-place upgrades. Uninstall removes the executable and installer-created
+shortcuts while preserving user-created files such as `config.json`.
 
 The build fails before producing release artifacts if certificate thumbprints,
 `signtool.exe`, a signing certificate thumbprint, or a timestamp URL are not

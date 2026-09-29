@@ -32,6 +32,10 @@ class UpdateConfig:
         "releases/latest/download/update.json"
     )
     check_interval_hours: float = 24.0
+    # Retained only so older config files continue to load. Release trust
+    # anchors are embedded in the executable and these values are ignored.
+    expected_publisher_subject: str | None = None
+    allowed_publisher_thumbprints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,7 @@ def _construct(cls: type[T], values: dict[str, Any]) -> T:
         "always_correct",
         "never_correct",
         "boundary_keys",
+        "allowed_publisher_thumbprints",
     ):
         if name in normalized:
             normalized[name] = tuple(normalized[name])

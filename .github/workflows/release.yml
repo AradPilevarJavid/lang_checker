@@ -131,9 +131,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         shell: pwsh
         run: |
-          gh release create $env:TAG `
-            "dist\release\LangChecker-$env:VERSION-setup.exe" `
-            "dist\release\update.json" `
-            --verify-tag `
-            --title "Lang Checker $env:VERSION" `
-            --generate-notes
+          $installer = "dist\release\LangChecker-$env:VERSION-setup.exe"
+          $assets = @($installer, "dist\release\update.json")
+          gh release view $env:TAG --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $assets --repo "${{ github.repository }}" --clobber
+          } else {
+            gh release create $env:TAG $assets `
+              --repo "${{ github.repository }}" `
+              --verify-tag `
+              --title "Lang Checker $env:VERSION" `
+              --generate-notes
+          }

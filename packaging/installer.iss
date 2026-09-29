@@ -1,4 +1,4 @@
-#define AppName "Persian Wrong-Layout Corrector"
+#define AppName "Lang Checker"
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
 #endif
@@ -10,6 +10,10 @@ AppId={{B7E1E4D3-9B4B-4C5E-8E0B-4C5E0A4F5D31}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
+AppPublisherURL=https://github.com/AradPilevarJavid/lang_checker
+AppSupportURL=https://github.com/AradPilevarJavid/lang_checker
+UninstallDisplayName={#AppName}
+Uninstallable=yes
 DefaultDirName={localappdata}\LangChecker
 DefaultGroupName={#AppName}
 OutputDir=..\dist\installer
@@ -23,17 +27,16 @@ CloseApplications=yes
 RestartApplications=yes
 
 [Tasks]
-Name: "startup"; Description: "Start Lang Checker when I sign in to Windows"; GroupDescription: "Startup options:"
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "startup"; Description: "Start Lang Checker when I sign in to Windows"; GroupDescription: "Startup options:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\LangChecker\LangChecker.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: startup
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"

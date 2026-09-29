@@ -6,7 +6,9 @@ import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable, Sequence
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -16,6 +18,26 @@ class UpdateManifest:
     version: str
     installer_url: str
     sha256: str
+
+
+@dataclass(frozen=True)
+class AuthenticodeSignature:
+    status: str
+    subject: str
+    thumbprint: str
+    not_before: str
+    not_after: str
+
+
+@dataclass(frozen=True)
+class VerifiedInstaller:
+    path: Path
+    sha256: str
+    signature: AuthenticodeSignature
+
+
+EXPECTED_PUBLISHER_SUBJECT = "CN=Lang Checker"
+EXPECTED_PUBLISHER_THUMBPRINTS: frozenset[str] = frozenset()
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -54,27 +76,164 @@ def is_newer(current_version: str, manifest: UpdateManifest) -> bool:
     return _version_key(manifest.version) > _version_key(current_version)
 
 
+def _powershell_signature_command(path: Path) -> list[str]:
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$signature = Get-AuthenticodeSignature -LiteralPath $args[0]; "
+        "$certificate = $signature.SignerCertificate; "
+        "[PSCustomObject]@{ "
+        "Status = [string]$signature.Status; "
+        "Subject = if ($certificate) { [string]$certificate.Subject } else { '' }; "
+        "Thumbprint = if ($certificate) { [string]$certificate.Thumbprint } else { '' }; "
+        "NotBefore = if ($certificate) { $certificate.NotBefore.ToString('o') } else { '' }; "
+        "NotAfter = if ($certificate) { $certificate.NotAfter.ToString('o') } else { '' } "
+        "} | ConvertTo-Json -Compress"
+    )
+    return [
+        "powershell.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+        str(path),
+    ]
+
+
+def _run_signature_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(command),
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+
+
+def verify_authenticode_signature(
+    installer: Path,
+    *,
+    expected_subject: str = EXPECTED_PUBLISHER_SUBJECT,
+    allowed_thumbprints: frozenset[str] = EXPECTED_PUBLISHER_THUMBPRINTS,
+    runner: Callable[[Sequence[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> AuthenticodeSignature:
+    if not installer.is_file():
+        raise FileNotFoundError(installer)
+    if not expected_subject.strip():
+        raise ValueError("expected_subject cannot be empty")
+    if not allowed_thumbprints:
+        raise ValueError("No approved publisher certificate thumbprints are configured")
+    if os.name != "nt" and runner is None:
+        raise OSError("Authenticode verification is only available on Windows")
+
+    command = _powershell_signature_command(installer)
+    result = (runner or _run_signature_command)(command)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "PowerShell signature validation failed"
+        raise ValueError(detail)
+    try:
+        raw = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Windows returned invalid Authenticode signature data") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("Windows returned an invalid Authenticode signature record")
+
+    values = {
+        key: raw.get(key, "")
+        for key in ("Status", "Subject", "Thumbprint", "NotBefore", "NotAfter")
+    }
+    if not all(isinstance(value, str) for value in values.values()):
+        raise ValueError("Windows returned malformed Authenticode signature data")
+    signature = AuthenticodeSignature(
+        status=values["Status"],
+        subject=values["Subject"],
+        thumbprint=values["Thumbprint"].replace(" ", "").upper(),
+        not_before=values["NotBefore"],
+        not_after=values["NotAfter"],
+    )
+    if signature.status != "Valid":
+        raise ValueError(f"Installer signature status is {signature.status or 'missing'}")
+    if signature.subject != expected_subject:
+        raise ValueError(
+            f"Installer signer {signature.subject or 'missing'!r} "
+            f"does not match expected publisher {expected_subject!r}"
+        )
+    normalized_allowed = {thumbprint.replace(" ", "").upper() for thumbprint in allowed_thumbprints}
+    if signature.thumbprint not in normalized_allowed:
+        raise ValueError("Installer certificate thumbprint is not approved")
+    if not signature.thumbprint:
+        raise ValueError("Installer signer certificate has no thumbprint")
+    try:
+        not_before = datetime.fromisoformat(signature.not_before).astimezone(timezone.utc)
+        not_after = datetime.fromisoformat(signature.not_after).astimezone(timezone.utc)
+    except ValueError as exc:
+        raise ValueError("Installer signer certificate has invalid validity dates") from exc
+    now = datetime.now(timezone.utc)
+    if not_before > now or not_after < now:
+        raise ValueError("Installer signer certificate is outside its validity period")
+    return signature
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def download_installer(
-    manifest: UpdateManifest, *, directory: Path | None = None, timeout: float = 60.0
-) -> Path:
+    manifest: UpdateManifest,
+    *,
+    directory: Path | None = None,
+    timeout: float = 60.0,
+    expected_subject: str = EXPECTED_PUBLISHER_SUBJECT,
+    allowed_thumbprints: frozenset[str] = EXPECTED_PUBLISHER_THUMBPRINTS,
+    signature_runner: Callable[[Sequence[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> VerifiedInstaller:
     target_directory = directory or Path(tempfile.mkdtemp(prefix="lang-checker-update-"))
     target_directory.mkdir(parents=True, exist_ok=True)
     target = target_directory / "LangChecker-update.exe"
     request = Request(manifest.installer_url, headers={"Accept": "application/octet-stream"})
-    digest = hashlib.sha256()
     with urlopen(request, timeout=timeout) as response, target.open("wb") as output:
         while chunk := response.read(1024 * 1024):
-            digest.update(chunk)
             output.write(chunk)
-    if digest.hexdigest().lower() != manifest.sha256:
+    digest = _sha256(target)
+    if digest.lower() != manifest.sha256:
         target.unlink(missing_ok=True)
         raise ValueError("Downloaded installer checksum does not match the update manifest")
-    return target
+    try:
+        signature = verify_authenticode_signature(
+            target,
+            expected_subject=expected_subject,
+            allowed_thumbprints=allowed_thumbprints,
+            runner=signature_runner,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        target.unlink(missing_ok=True)
+        raise
+    return VerifiedInstaller(target, digest, signature)
 
 
-def launch_installer(installer: Path) -> None:
-    if not installer.is_file():
-        raise FileNotFoundError(installer)
+def launch_installer(
+    installer: VerifiedInstaller,
+    *,
+    expected_subject: str = EXPECTED_PUBLISHER_SUBJECT,
+    allowed_thumbprints: frozenset[str] = EXPECTED_PUBLISHER_THUMBPRINTS,
+    signature_runner: Callable[[Sequence[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> None:
     if os.name != "nt":
         raise OSError("The Windows installer can only be launched on Windows")
-    subprocess.Popen([str(installer)], close_fds=True)
+    if _sha256(installer.path).lower() != installer.sha256.lower():
+        raise ValueError("Installer changed after verification")
+    signature = verify_authenticode_signature(
+        installer.path,
+        expected_subject=expected_subject,
+        allowed_thumbprints=allowed_thumbprints,
+        runner=signature_runner,
+    )
+    if signature != installer.signature:
+        raise ValueError("Installer signature changed after verification")
+    subprocess.Popen([str(installer.path)], close_fds=True)

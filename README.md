@@ -73,9 +73,31 @@ Updates should be published as new signed installers. The helper functions in
 ```
 
 The manifest and installer must be served over HTTPS. The downloaded installer
-is checksum-verified before it can be launched. In production, also verify the
-installer's Authenticode publisher identity and keep the update prompt
-user-controlled; do not silently replace a running keyboard-hook process.
+is checksum-verified and then validated with Windows Authenticode before it can
+be launched. The updater requires a valid Windows trust-chain result and an
+exact signer subject of `CN=Lang Checker`; it rejects unsigned, invalid,
+untrusted, expired, and differently signed installers. An optional certificate
+thumbprint allowlist is required as an additional publisher pin; an empty
+allowlist fails closed.
+
+Release prerequisites:
+
+- Obtain an Authenticode code-signing certificate whose subject is exactly the
+  configured publisher subject.
+- Add the certificate's normalized SHA-1 thumbprint to
+  `EXPECTED_PUBLISHER_THUMBPRINTS` before building the release. This is a
+  deliberate trust anchor; the default empty set means updates are rejected.
+- Sign the final installer after building it, for example with Microsoft's
+  `signtool.exe`, using a certificate-backed key and a timestamp authority.
+- Publish the signed installer and its SHA-256 digest only after signing.
+- Keep the publisher subject stable. If the certificate is renewed with a new
+  thumbprint, update the controlled thumbprint allowlist as part of a reviewed
+  release before publishing it.
+
+Certificate signing does not make Python packaging irreversible or prevent
+reverse engineering; it authenticates the release publisher and protects the
+update installation boundary. Keep the update prompt user-controlled and do
+not silently replace a running keyboard-hook process.
 
 The updater is intentionally separate from the hook callback. A future tray or
 first-run UI can check the manifest, ask the user, download the installer, and

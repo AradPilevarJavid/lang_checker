@@ -1,9 +1,13 @@
 import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
 
 from lang_checker.config import DetectionConfig
 from lang_checker.detector import WrongLayoutDetector
 from lang_checker.mapping import translate_english_keys
-from lang_checker.updates import UpdateManifest, is_newer
+from lang_checker.updates import UpdateManifest, is_newer, verify_authenticode_signature
 
 
 class MappingTests(unittest.TestCase):
@@ -51,6 +55,84 @@ class DetectorTests(unittest.TestCase):
 
 
 class UpdateTests(unittest.TestCase):
+    def _signature_runner(
+        self,
+        status: str,
+        subject: str = "CN=Lang Checker",
+        *,
+        expired: bool = False,
+    ):
+        now = datetime.now(timezone.utc)
+        not_before = now - timedelta(days=365)
+        not_after = now - timedelta(days=1) if expired else now + timedelta(days=365)
+        payload = (
+            '{"Status":"'
+            + status
+            + '","Subject":"'
+            + subject
+            + '","Thumbprint":"ABC123","NotBefore":"'
+            + not_before.isoformat()
+            + '","NotAfter":"'
+            + not_after.isoformat()
+            + '"}'
+        )
+        return lambda command: CompletedProcess(command, 0, payload, "")
+
+    def test_accepts_valid_expected_publisher(self) -> None:
+        with TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"installer")
+            signature = verify_authenticode_signature(
+                installer,
+                allowed_thumbprints=frozenset({"ABC123"}),
+                runner=self._signature_runner("Valid"),
+            )
+        self.assertEqual(signature.subject, "CN=Lang Checker")
+
+    def test_rejects_invalid_signature(self) -> None:
+        with TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"installer")
+            with self.assertRaisesRegex(ValueError, "NotSigned"):
+                verify_authenticode_signature(
+                    installer,
+                    allowed_thumbprints=frozenset({"ABC123"}),
+                    runner=self._signature_runner("NotSigned"),
+                )
+
+    def test_rejects_wrong_publisher(self) -> None:
+        with TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"installer")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                verify_authenticode_signature(
+                    installer,
+                    allowed_thumbprints=frozenset({"ABC123"}),
+                    runner=self._signature_runner("Valid", "CN=Other Publisher"),
+                )
+
+    def test_rejects_unapproved_thumbprint(self) -> None:
+        with TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"installer")
+            with self.assertRaisesRegex(ValueError, "thumbprint"):
+                verify_authenticode_signature(
+                    installer,
+                    allowed_thumbprints=frozenset({"DEF456"}),
+                    runner=self._signature_runner("Valid"),
+                )
+
+    def test_rejects_expired_certificate(self) -> None:
+        with TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"installer")
+            with self.assertRaisesRegex(ValueError, "validity period"):
+                verify_authenticode_signature(
+                    installer,
+                    allowed_thumbprints=frozenset({"ABC123"}),
+                    runner=self._signature_runner("Valid", expired=True),
+                )
+
     def test_version_comparison(self) -> None:
         self.assertTrue(
             is_newer(

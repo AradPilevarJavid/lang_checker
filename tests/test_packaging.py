@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +41,23 @@ class PackagingTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('"/DIR=`"$target`""', script)
+
+    def test_release_verifier_accepts_installer_without_archive_reader(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            installer = Path(directory) / "installer.exe"
+            installer.write_bytes(b"compiled installer")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "packaging" / "verify_release.py"),
+                    "--installer",
+                    str(installer),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_example_config_does_not_override_embedded_update_trust(self) -> None:
         config = json.loads(

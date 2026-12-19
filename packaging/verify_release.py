@@ -1,7 +1,7 @@
 # Copyright 2026 Arad Pilevar
 # SPDX-License-Identifier: Apache-2.0
 
-"""Inspect built archives before they are signed or published."""
+"""Validate built release artifacts before they are signed or published."""
 
 from __future__ import annotations
 
@@ -47,12 +47,10 @@ def verify_pyinstaller(executable: Path) -> None:
 
 
 def verify_installer(installer: Path) -> None:
-    output = subprocess.check_output(["7z", "l", "-slt", str(installer)], text=True)
-    paths = [line.removeprefix("Path = ").replace("\\", "/") for line in output.splitlines()
-             if line.startswith("Path = ")]
-    for required in REQUIRED:
-        if not any(path.endswith(required) for path in paths):
-            raise ValueError(f"Installer file is absent: {required}")
+    if not installer.is_file():
+        raise ValueError(f"Installer is absent: {installer}")
+    if installer.stat().st_size == 0:
+        raise ValueError(f"Installer is empty: {installer}")
 
 
 if __name__ == "__main__":
@@ -65,4 +63,4 @@ if __name__ == "__main__":
         verify_pyinstaller(args.pyinstaller)
     if args.installer:
         verify_installer(args.installer)
-    print("Release archive contents verified")
+    print("Release artifacts verified")

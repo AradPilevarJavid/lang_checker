@@ -81,6 +81,11 @@ settings so certificate rotation can be reviewed explicitly.
 
 ### Future release procedure
 
+`.github\workflows\ci.yml` runs the unit tests, CLI check, dependency check,
+and Windows hook import on pushes to `master` and pull requests. It tests
+Python 3.11, 3.12, and 3.14 on Linux and Windows. The release workflow runs
+the same checks for the tagged source before the signing job starts.
+
 Release automation is defined in
 `.github\workflows\release.yml`. A push of a tag matching `vMAJOR.MINOR.PATCH`
 starts the Windows release job. The workflow also supports manually rerunning

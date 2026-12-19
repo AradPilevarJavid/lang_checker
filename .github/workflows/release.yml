@@ -12,12 +12,20 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+
   release:
+    needs: test
     runs-on: windows-latest
     environment: release
+    permissions:
+      contents: write
     steps:
       - name: Determine release tag
         id: release
@@ -86,7 +94,7 @@ jobs:
       - name: Locate Windows SDK signtool
         shell: pwsh
         run: |
-          $tool = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
             Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
             Sort-Object FullName -Descending |
             Select-Object -First 1

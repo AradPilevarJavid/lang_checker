@@ -31,7 +31,9 @@ if (-not $env:LANG_CHECKER_RELEASE_TAG) {
 }
 
 python -m pip install --upgrade pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "Could not install PyInstaller." }
 python -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw "Could not install runtime dependencies." }
 python -m PyInstaller --clean --noconfirm packaging\lang_checker.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 

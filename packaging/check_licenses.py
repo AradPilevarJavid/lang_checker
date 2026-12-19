@@ -56,7 +56,7 @@ def check() -> None:
             raise ValueError(f"Expected one {name} wheel license, found {candidates!r}")
         wheel_bytes = Path(installed.locate_file(candidates[0])).read_bytes()
         notice_bytes = (ROOT / "licenses" / notice_file).read_bytes()
-        if wheel_bytes != notice_bytes:
+        if wheel_bytes.replace(b"\r\n", b"\n") != notice_bytes.replace(b"\r\n", b"\n"):
             raise ValueError(f"{name} wheel license differs from licenses/{notice_file}")
 
     data = distribution("wordfreq")

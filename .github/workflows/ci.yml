@@ -28,10 +28,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -44,6 +44,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check CLI classification
         run: python src/main.py --check sghl
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Import Windows hook
         if: runner.os == 'Windows'
         run: python -c "import lang_checker.windows"

@@ -14,7 +14,7 @@ ROOT = Path(__file__).parents[1]
 class PackagingTests(unittest.TestCase):
     def test_installer_uses_owned_files_and_preserves_user_files(self) -> None:
         script = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-        self.assertIn('Source: "..\\dist\\LangChecker\\LangChecker.exe"', script)
+        self.assertIn('Source: "..\\dist\\LangChecker.exe"', script)
         for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "PRIVACY.md"):
             self.assertIn(f'Source: "..\\{name}"', script)
         self.assertIn('Source: "..\\licenses\\*"', script)
@@ -25,6 +25,14 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('Name: "{userstartup}\\{#AppName}"', script)
         self.assertIn('#define AppName "Lang Checker"', script)
         self.assertIn('Flags: unchecked', script)
+
+    def test_windows_package_uses_pyinstaller_one_file_output(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+        build_script = (ROOT / "packaging" / "build.ps1").read_text(encoding="utf-8")
+        self.assertIn("--pyinstaller dist/LangChecker.exe", workflow)
+        self.assertIn(r"--pyinstaller dist\LangChecker.exe", build_script)
 
     def test_example_config_does_not_override_embedded_update_trust(self) -> None:
         config = json.loads(

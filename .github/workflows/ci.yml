@@ -84,7 +84,7 @@ jobs:
       - run: uv sync --frozen --group build
       - run: uv run --frozen --group build python packaging/check_build_licenses.py
       - run: uv run --frozen --group build python -m PyInstaller --clean --noconfirm packaging/lang_checker.spec
-      - run: uv run --frozen --group build python packaging/verify_release.py --pyinstaller dist/LangChecker/LangChecker.exe
+      - run: uv run --frozen --group build python packaging/verify_release.py --pyinstaller dist/LangChecker.exe
       - name: Install verified Inno Setup
         shell: pwsh
         run: .\packaging\install_inno.ps1

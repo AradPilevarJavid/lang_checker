@@ -59,7 +59,7 @@ $env:LANG_CHECKER_TIMESTAMP_URL = "https://timestamp.digicert.com"
 
 `packaging\build.ps1` reads the authoritative version from `pyproject.toml`,
 generates the bundled runtime release policy, builds
-`dist\LangChecker\LangChecker.exe`, invokes Inno Setup with the same version,
+`dist\LangChecker.exe`, invokes Inno Setup with the same version,
 signs the final installer, and writes:
 
 - `dist\release\LangChecker-<version>-setup.exe`

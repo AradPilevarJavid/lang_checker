@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 name: Windows release
 
 on:
@@ -41,15 +44,19 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Check out tagged source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.release.outputs.tag }}
           fetch-depth: 1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.14.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          require-checksums: true
 
       - name: Validate tag and authoritative version
         id: version
@@ -63,9 +70,16 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Install Inno Setup
+      - name: Require released commit on master
         shell: pwsh
-        run: choco install innosetup --no-progress --yes
+        run: |
+          git fetch origin master
+          git merge-base --is-ancestor HEAD origin/master
+          if ($LASTEXITCODE -ne 0) { throw "Release tag is not on master." }
+
+      - name: Install verified Inno Setup
+        shell: pwsh
+        run: .\packaging\install_inno.ps1
 
       - name: Import release signing certificate
         shell: pwsh
@@ -140,14 +154,11 @@ jobs:
         shell: pwsh
         run: |
           $installer = "dist\release\LangChecker-$env:VERSION-setup.exe"
-          $assets = @($installer, "dist\release\update.json")
+          $assets = @($installer, "dist\release\update.json", "dist\release\runtime.cdx.json")
           gh release view $env:TAG --repo "${{ github.repository }}" *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $assets --repo "${{ github.repository }}" --clobber
-          } else {
-            gh release create $env:TAG $assets `
-              --repo "${{ github.repository }}" `
-              --verify-tag `
-              --title "Lang Checker $env:VERSION" `
-              --generate-notes
-          }
+          if ($LASTEXITCODE -eq 0) { throw "Release $env:TAG already exists; refusing to replace signed assets." }
+          gh release create $env:TAG $assets `
+            --repo "${{ github.repository }}" `
+            --verify-tag `
+            --title "Lang Checker $env:VERSION" `
+            --generate-notes

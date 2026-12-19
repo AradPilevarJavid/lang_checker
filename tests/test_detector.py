@@ -1,10 +1,15 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 import unittest
+from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from lang_checker.config import DetectionConfig
+from lang_checker.config import DetectionConfig, WindowsConfig
 from lang_checker.detector import WrongLayoutDetector
 from lang_checker.mapping import translate_english_keys
 from lang_checker.updates import (
@@ -13,10 +18,13 @@ from lang_checker.updates import (
     UpdateCoordinator,
     UpdateManifest,
     VerifiedInstaller,
+    download_installer,
     is_newer,
+    load_manifest,
     verify_authenticode_signature,
 )
 from lang_checker.config import UpdateConfig
+from wordfreq import _wf_cache, zipf_frequency
 
 
 class MappingTests(unittest.TestCase):
@@ -62,8 +70,61 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(detector.analyze("lk").should_correct)
         self.assertFalse(detector.analyze("sghl").should_correct)
 
+    def test_wordfreq_query_cache_is_cleared(self) -> None:
+        zipf_frequency("privatecandidate", "en")
+        self.assertGreater(len(_wf_cache), 0)
+        WrongLayoutDetector().analyze("sghl")
+        self.assertEqual(len(_wf_cache), 0)
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_rejects_invalid_thresholds_and_shortcuts(self) -> None:
+        with self.assertRaises(ValueError):
+            DetectionConfig(maximum_length=2, minimum_length=3)
+        with self.assertRaises(ValueError):
+            DetectionConfig(minimum_persian_zipf=float("nan"))
+        with self.assertRaises(ValueError):
+            WindowsConfig(switch_hotkey="ctrl+ctrl")
+        with self.assertRaises(ValueError):
+            UpdateConfig(manifest_url="http://example.invalid/update.json")
+
 
 class UpdateTests(unittest.TestCase):
+    def test_download_does_not_delete_preexisting_target(self) -> None:
+        class Response(BytesIO):
+            def geturl(self) -> str:
+                return "https://example.invalid/installer.exe"
+
+        manifest = UpdateManifest(
+            "1.0.0", "https://example.invalid/installer.exe", "a" * 64
+        )
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "LangChecker-update.exe"
+            target.write_bytes(b"existing")
+            with patch("lang_checker.updates.urlopen", return_value=Response(b"new")):
+                with self.assertRaises(FileExistsError):
+                    download_installer(manifest, directory=Path(directory))
+            self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_manifest_rejects_http_redirect_and_oversize_response(self) -> None:
+        class Response(BytesIO):
+            def __init__(self, payload: bytes, url: str) -> None:
+                super().__init__(payload)
+                self.url = url
+
+            def geturl(self) -> str:
+                return self.url
+
+        with patch("lang_checker.updates.urlopen", return_value=Response(b"{}", "http://example.invalid/m")):
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                load_manifest("https://example.invalid/m")
+        with patch("lang_checker.updates.MAX_MANIFEST_BYTES", 4), patch(
+            "lang_checker.updates.urlopen",
+            return_value=Response(b"12345", "https://example.invalid/m"),
+        ):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                load_manifest("https://example.invalid/m")
+
     def _signature_runner(
         self,
         status: str,

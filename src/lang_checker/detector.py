@@ -1,9 +1,11 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 
-from wordfreq import zipf_frequency
+from wordfreq import _wf_cache, zipf_frequency
 
 from .config import DetectionConfig
 from .mapping import translate_english_keys
@@ -19,9 +21,12 @@ class Analysis:
     reason: str
 
 
-@lru_cache(maxsize=4096)
 def _frequency(word: str, language: str) -> float:
-    return float(zipf_frequency(word, language))
+    # wordfreq 3.1.1 otherwise retains up to 100,000 queried words globally.
+    try:
+        return float(zipf_frequency(word, language))
+    finally:
+        _wf_cache.clear()
 
 
 class WrongLayoutDetector:

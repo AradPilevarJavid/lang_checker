@@ -1,5 +1,9 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 # PyInstaller build specification for the end-user Windows executable.
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files
 
 project_root = Path(SPECPATH).parent
 src_root = project_root / "src"
@@ -8,7 +12,7 @@ a = Analysis(
     [str(src_root / "main.py")],
     pathex=[str(src_root)],
     binaries=[],
-    datas=[],
+    datas=collect_data_files("wordfreq", includes=["data/small_en.msgpack.gz", "data/small_fa.msgpack.gz"]),
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 """Windows-first English-key to Persian keyboard-layout corrector."""
 
 from .detector import Analysis, WrongLayoutDetector

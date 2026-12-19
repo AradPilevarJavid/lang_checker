@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 """Build-generated release metadata.
 
 `packaging\\prepare_release.py` replaces this file during a release build.

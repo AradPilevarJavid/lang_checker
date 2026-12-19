@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 $ErrorActionPreference = "Stop"
 
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -30,15 +33,21 @@ if (-not $env:LANG_CHECKER_RELEASE_TAG) {
     throw "Release tag $($env:LANG_CHECKER_RELEASE_TAG) does not match project version v$version."
 }
 
-python -m pip install --upgrade pyinstaller
-if ($LASTEXITCODE -ne 0) { throw "Could not install PyInstaller." }
-python -m pip install -r requirements.txt
-if ($LASTEXITCODE -ne 0) { throw "Could not install runtime dependencies." }
-python -m PyInstaller --clean --noconfirm packaging\lang_checker.spec
+uv sync --frozen --group build
+if ($LASTEXITCODE -ne 0) { throw "Could not install locked build dependencies." }
+uv run --frozen python packaging\check_licenses.py
+if ($LASTEXITCODE -ne 0) { throw "License inventory check failed." }
+uv run --frozen --group build python packaging\check_build_licenses.py
+if ($LASTEXITCODE -ne 0) { throw "Build license inventory check failed." }
+uv run --frozen --group build python -m PyInstaller --clean --noconfirm packaging\lang_checker.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
+uv run --frozen --group build python packaging\verify_release.py --pyinstaller dist\LangChecker\LangChecker.exe
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller content verification failed." }
 
 $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
-$isccPath = if ($iscc) {
+$isccPath = if ($env:LANG_CHECKER_ISCC) {
+    $env:LANG_CHECKER_ISCC
+} elseif ($iscc) {
     $iscc.Source
 } else {
     $candidates = @(
@@ -50,6 +59,8 @@ $isccPath = if ($iscc) {
 if (-not $isccPath) { throw "Inno Setup ISCC.exe was not found." }
 & $isccPath "/DAppVersion=$version" "packaging\installer.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+uv run --frozen --group build python packaging\verify_release.py --installer "dist\installer\LangChecker-$version-setup.exe"
+if ($LASTEXITCODE -ne 0) { throw "Installer content verification failed." }
 
 $installer = (Resolve-Path "dist\installer\LangChecker-$version-setup.exe").Path
 & $env:LANG_CHECKER_SIGNTOOL sign /fd SHA256 /sha1 $env:LANG_CHECKER_SIGN_CERT_THUMBPRINT /tr $env:LANG_CHECKER_TIMESTAMP_URL /td SHA256 $installer
@@ -65,6 +76,7 @@ if ($signature.SignerCertificate.Thumbprint.Replace(" ", "").ToUpperInvariant() 
 
 New-Item -ItemType Directory -Force "dist\release" | Out-Null
 Copy-Item $installer "dist\release\LangChecker-$version-setup.exe" -Force
+Copy-Item "sbom\runtime.cdx.json" "dist\release\runtime.cdx.json" -Force
 python packaging\prepare_release.py manifest `
     --installer "dist\release\LangChecker-$version-setup.exe" `
     --output "dist\release\update.json" `
@@ -79,3 +91,4 @@ if ($manifest.installer_url -notlike "*LangChecker-$version-setup.exe") {
 Write-Host "Release artifacts:"
 Write-Host "  dist\release\LangChecker-$version-setup.exe"
 Write-Host "  dist\release\update.json"
+Write-Host "  dist\release\runtime.cdx.json"

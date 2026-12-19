@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import hashlib
@@ -61,14 +64,26 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in parts)
 
 
-def load_manifest(url: str, *, timeout: float = 10.0) -> UpdateManifest:
+MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_INSTALLER_BYTES = 256 * 1024 * 1024
+
+
+def _require_https(url: str, name: str) -> None:
     parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("Update manifest URL must use HTTPS")
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError(f"{name} must use HTTPS without credentials")
+
+
+def load_manifest(url: str, *, timeout: float = 10.0) -> UpdateManifest:
+    _require_https(url, "Update manifest URL")
 
     request = Request(url, headers={"Accept": "application/json"})
     with urlopen(request, timeout=timeout) as response:
-        raw = json.loads(response.read().decode("utf-8"))
+        _require_https(response.geturl(), "Redirected update manifest URL")
+        payload = response.read(MAX_MANIFEST_BYTES + 1)
+        if len(payload) > MAX_MANIFEST_BYTES:
+            raise ValueError("Update manifest is too large")
+        raw = json.loads(payload.decode("utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("Update manifest must be a JSON object")
 
@@ -78,9 +93,7 @@ def load_manifest(url: str, *, timeout: float = 10.0) -> UpdateManifest:
     if not all(isinstance(value, str) for value in (version, installer_url, sha256)):
         raise ValueError("Update manifest requires string version, installer_url, and sha256")
     _version_key(version)
-    installer_parsed = urlparse(installer_url)
-    if installer_parsed.scheme != "https" or not installer_parsed.netloc:
-        raise ValueError("Installer URL must use HTTPS")
+    _require_https(installer_url, "Installer URL")
     if len(sha256) != 64 or any(character not in "0123456789abcdefABCDEF" for character in sha256):
         raise ValueError("Installer sha256 must be a 64-character hexadecimal digest")
     return UpdateManifest(version, installer_url, sha256.lower())
@@ -210,23 +223,32 @@ def download_installer(
     target_directory = directory or Path(tempfile.mkdtemp(prefix="lang-checker-update-"))
     target_directory.mkdir(parents=True, exist_ok=True)
     target = target_directory / "LangChecker-update.exe"
+    _require_https(manifest.installer_url, "Installer URL")
     request = Request(manifest.installer_url, headers={"Accept": "application/octet-stream"})
-    with urlopen(request, timeout=timeout) as response, target.open("wb") as output:
-        while chunk := response.read(1024 * 1024):
-            output.write(chunk)
-    digest = _sha256(target)
-    if digest.lower() != manifest.sha256:
-        target.unlink(missing_ok=True)
-        raise ValueError("Downloaded installer checksum does not match the update manifest")
+    created = False
     try:
+        with urlopen(request, timeout=timeout) as response:
+            _require_https(response.geturl(), "Redirected installer URL")
+            with target.open("xb") as output:
+                created = True
+                size = 0
+                while chunk := response.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_INSTALLER_BYTES:
+                        raise ValueError("Downloaded installer is too large")
+                    output.write(chunk)
+        digest = _sha256(target)
+        if digest.lower() != manifest.sha256:
+            raise ValueError("Downloaded installer checksum does not match the update manifest")
         signature = verify_authenticode_signature(
             target,
             expected_subject=expected_subject,
             allowed_thumbprints=allowed_thumbprints,
             runner=signature_runner,
         )
-    except (OSError, ValueError, subprocess.SubprocessError):
-        target.unlink(missing_ok=True)
+    except BaseException:
+        if created:
+            target.unlink(missing_ok=True)
         raise
     return VerifiedInstaller(target, digest, signature)
 
@@ -341,6 +363,7 @@ class UpdateCoordinator:
                 "The verified update is ready. Lang Checker will close and restart after installation.",
                 True,
             ):
+                installer.path.unlink(missing_ok=True)
                 return False
             self._launch_installer(
                 installer,

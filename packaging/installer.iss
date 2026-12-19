@@ -1,3 +1,6 @@
+; Copyright 2026 Arad Pilevar
+; SPDX-License-Identifier: Apache-2.0
+
 #define AppName "Lang Checker"
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
@@ -25,6 +28,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=yes
 RestartApplications=yes
+LicenseFile=..\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
@@ -32,6 +36,12 @@ Name: "startup"; Description: "Start Lang Checker when I sign in to Windows"; Gr
 
 [Files]
 Source: "..\dist\LangChecker\LangChecker.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\PRIVACY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
+Source: "..\sbom\runtime.cdx.json"; DestDir: "{app}\sbom"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"

@@ -41,9 +41,9 @@ def check() -> None:
                           and str(file).endswith("/" + wheel_name)]
             if len(candidates) != 1:
                 raise ValueError(f"Expected one {name} {wheel_name}, found {candidates!r}")
-            if Path(installed.locate_file(candidates[0])).read_bytes() != (
-                ROOT / "licenses" / notice_name
-            ).read_bytes():
+            wheel_bytes = Path(installed.locate_file(candidates[0])).read_bytes()
+            notice_bytes = (ROOT / "licenses" / notice_name).read_bytes()
+            if wheel_bytes.replace(b"\r\n", b"\n") != notice_bytes.replace(b"\r\n", b"\n"):
                 raise ValueError(f"{name} license differs from licenses/{notice_name}")
 
 

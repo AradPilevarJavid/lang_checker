@@ -34,6 +34,12 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("--pyinstaller dist/LangChecker.exe", workflow)
         self.assertIn(r"--pyinstaller dist\LangChecker.exe", build_script)
 
+    def test_inno_setup_install_quotes_target_directory(self) -> None:
+        script = (ROOT / "packaging" / "install_inno.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"/DIR=`"$target`""', script)
+
     def test_example_config_does_not_override_embedded_update_trust(self) -> None:
         config = json.loads(
             (ROOT / "config.example.json").read_text(encoding="utf-8")

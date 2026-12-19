@@ -9,7 +9,7 @@ $target = Join-Path $env:RUNNER_TEMP "Inno Setup 6"
 Invoke-WebRequest -Uri $url -OutFile $download
 $actual = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "Inno Setup download SHA-256 mismatch." }
-$process = Start-Process -FilePath $download -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$target") -Wait -PassThru
+$process = Start-Process -FilePath $download -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$target`"") -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
 $iscc = Join-Path $target "ISCC.exe"
 if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup compiler is missing." }

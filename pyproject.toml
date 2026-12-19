@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,9 +7,15 @@ name = "persian-wrong-layout-corrector"
 version = "0.2.0"
 description = "Correct Persian words typed with the English keyboard layout on Windows."
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/*"]
+authors = [{ name = "Arad Pilevar" }]
 dependencies = [
-    "wordfreq>=3.1,<4",
+    "wordfreq==3.1.1",
 ]
+
+[dependency-groups]
+build = ["pyinstaller==6.22.3", "setuptools==84.2.1"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

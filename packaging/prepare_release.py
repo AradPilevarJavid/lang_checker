@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import argparse
@@ -41,6 +44,8 @@ def thumbprints() -> tuple[str, ...]:
 def write_release_info(root: Path, version: str, values: tuple[str, ...]) -> None:
     target = root / "src" / "lang_checker" / "release_info.py"
     target.write_text(
+        '# Copyright 2026 Arad Pilevar\n'
+        '# SPDX-License-Identifier: Apache-2.0\n\n'
         '"""Generated release metadata; do not edit for a release build."""\n\n'
         f'APP_VERSION = "{version}"\n'
         f'PUBLISHER_SUBJECT = "{DEFAULT_SUBJECT}"\n'

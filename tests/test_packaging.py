@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 import json
 import tempfile
 import unittest
@@ -12,6 +15,10 @@ class PackagingTests(unittest.TestCase):
     def test_installer_uses_owned_files_and_preserves_user_files(self) -> None:
         script = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
         self.assertIn('Source: "..\\dist\\LangChecker\\LangChecker.exe"', script)
+        for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "PRIVACY.md"):
+            self.assertIn(f'Source: "..\\{name}"', script)
+        self.assertIn('Source: "..\\licenses\\*"', script)
+        self.assertIn('Source: "..\\sbom\\runtime.cdx.json"', script)
         self.assertNotIn("Type: filesandordirs", script)
         self.assertIn('Name: "{autodesktop}\\{#AppName}"', script)
         self.assertIn('Name: "{group}\\{#AppName}"', script)
@@ -50,8 +57,10 @@ class PackagingTests(unittest.TestCase):
         )
         self.assertIn("LangChecker-$env:VERSION-setup.exe", workflow)
         self.assertIn("dist\\release\\update.json", workflow)
+        self.assertIn("dist\\release\\runtime.cdx.json", workflow)
         self.assertIn("Get-AuthenticodeSignature", workflow)
         self.assertIn("Get-FileHash", workflow)
+        self.assertNotIn("--clobber", workflow)
 
     def test_pyinstaller_spec_has_only_application_entrypoint(self) -> None:
         spec = (ROOT / "packaging" / "lang_checker.spec").read_text(encoding="utf-8")

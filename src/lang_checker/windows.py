@@ -1,3 +1,6 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import ctypes
@@ -51,6 +54,8 @@ VK_OEM_4 = 0xDB
 VK_OEM_5 = 0xDC
 VK_OEM_6 = 0xDD
 VK_OEM_7 = 0xDE
+VK_F11 = 0x7A
+VK_F12 = 0x7B
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -190,6 +195,8 @@ HOTKEY_NAMES = {
     "space": VK_SPACE,
 }
 MODIFIER_VKS = {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN}
+
+
 def _keyboard_input(vk: int = 0, scan: int = 0, flags: int = 0) -> INPUT:
     return INPUT(
         type=INPUT_KEYBOARD,
@@ -311,6 +318,7 @@ class WindowsKeyboardCorrector:
         self._suppressed_keyups: set[int] = set()
         self._foreground_window: int | None = None
         self._thread_id: int | None = None
+        self._paused = False
 
     def run(self, *, on_ready: Callable[[], None] | None = None) -> None:
         # wordfreq loads its language data lazily. Warm both models before the
@@ -333,7 +341,7 @@ class WindowsKeyboardCorrector:
             raise ctypes.WinError(ctypes.get_last_error())
 
         logging.info(
-            "Listening globally; boundary=%s, layout hotkey=%s. Press Ctrl+C to exit.",
+            "Listening globally; boundary=%s, layout hotkey=%s. Ctrl+Alt+F11 pauses; Ctrl+Alt+F12 exits.",
             "+".join(self.config.boundary_keys),
             self.config.switch_hotkey,
         )
@@ -349,6 +357,7 @@ class WindowsKeyboardCorrector:
             if result == -1:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
+            self._buffer.clear()
             if self._mouse_hook:
                 user32.UnhookWindowsHookEx(self._mouse_hook)
                 self._mouse_hook = None
@@ -358,6 +367,7 @@ class WindowsKeyboardCorrector:
 
     def stop(self) -> None:
         """Request the message loop to exit without changing hook behavior."""
+        self._buffer.clear()
         if self._hook and self._thread_id:
             user32.PostThreadMessageW.argtypes = (
                 wintypes.DWORD,
@@ -397,6 +407,24 @@ class WindowsKeyboardCorrector:
                 self._suppressed_keyups.discard(vk)
             return 1
         if not key_down:
+            return user32.CallNextHookEx(self._hook, code, message, data_address)
+
+        if vk in (VK_F11, VK_F12) and (
+            user32.GetAsyncKeyState(VK_CONTROL) & 0x8000
+            and user32.GetAsyncKeyState(VK_MENU) & 0x8000
+        ):
+            self._buffer.clear()
+            self._suppressed_keyups.add(vk)
+            if vk == VK_F11:
+                self._paused = not self._paused
+                logging.info("Correction %s", "paused" if self._paused else "resumed")
+            else:
+                logging.info("Exiting Lang Checker")
+                self.stop()
+            return 1
+
+        if self._paused:
+            self._buffer.clear()
             return user32.CallNextHookEx(self._hook, code, message, data_address)
 
         if self._rewriting:
@@ -484,16 +512,17 @@ class WindowsKeyboardCorrector:
                 + _key_taps(boundary_vk)
             )
             _send(transaction)
-            logging.info("Corrected %r to %r", original, persian)
+            logging.info("Corrected a word")
+            logging.debug("Correction %r -> %r", original, persian)
             return True
         except SendInputError as exc:
-            logging.exception("Could not rewrite %r", original)
+            logging.exception("Could not rewrite candidate")
             # If Windows accepted a partial batch, the edit state is uncertain;
             # suppressing the original boundary avoids adding another event to
             # an already partial transaction. UIPI normally accepts zero.
             return exc.sent > 0
         except Exception:
-            logging.exception("Could not build rewrite for %r", original)
+            logging.exception("Could not build rewrite for candidate")
             return False
         finally:
             self._rewriting = False

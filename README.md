@@ -8,6 +8,9 @@ The shipping path uses a native Win32 `WH_KEYBOARD_LL` hook and `SendInput`;
 Linux support is intentionally limited to command-line detector development and
 tests.
 
+**Controls:** Ctrl+Alt+F11 pauses or resumes correction; Ctrl+Alt+F12 exits.
+See [PRIVACY.md](PRIVACY.md) for what the global hook reads and how updates work.
+
 ## How it works
 
 The hook builds one word from physical keys while the foreground window uses an
@@ -44,13 +47,13 @@ container. Docker is useful for reproducible build jobs, but it cannot provide
 the interactive desktop session required by the global Win32 keyboard hook and
 `SendInput`.
 
-Install PyInstaller and Inno Setup on a Windows build machine, then run:
+Install `uv` 0.14.0 and Inno Setup 6.7.4 on a Windows build machine, then run:
 
 ```powershell
 $env:LANG_CHECKER_CERT_THUMBPRINTS = "YOUR-40-HEX-SHA1-THUMBPRINT"
 $env:LANG_CHECKER_SIGNTOOL = "C:\Program Files (x86)\Windows Kits\10\bin\<sdk>\x64\signtool.exe"
 $env:LANG_CHECKER_SIGN_CERT_THUMBPRINT = "YOUR-40-HEX-SHA1-SIGNING-CERT-THUMBPRINT"
-$env:LANG_CHECKER_TIMESTAMP_URL = "http://timestamp.digicert.com"
+$env:LANG_CHECKER_TIMESTAMP_URL = "https://timestamp.digicert.com"
 .\packaging\build.ps1
 ```
 
@@ -61,6 +64,7 @@ signs the final installer, and writes:
 
 - `dist\release\LangChecker-<version>-setup.exe`
 - `dist\release\update.json`
+- `dist\release\runtime.cdx.json`
 
 The manifest contains the final signed installer's SHA-256 and the GitHub
 `releases/latest/download` URL used by the installed application. The installer
@@ -122,8 +126,8 @@ For a future release:
    the expected trusted publisher, and generates the SHA-256 update manifest.
 6. CI independently verifies the artifact names, version, manifest URL,
    manifest hash, and Authenticode status.
-7. CI creates the GitHub Release for the exact tag and uploads only
-   `LangChecker-<version>-setup.exe` and `update.json`.
+7. CI creates the GitHub Release for the exact tag and uploads the installer,
+   `update.json`, and the CycloneDX runtime SBOM.
 8. Test the published release from an older installed version. The running
    application uses `releases/latest/download/update.json`, so the published
    release must be the repository's latest release and the asset names must
@@ -208,8 +212,9 @@ short words to `always_correct`, or known technical terms/usernames to
 python src\main.py --check sghl
 ```
 
-Use `--verbose` to log candidate words and decisions. Normal mode logs only
-actual corrections, which avoids unnecessarily recording everything typed.
+Use `--verbose` to log candidate words and decisions. Normal mode reports
+corrections without recording the words. Press Ctrl+Alt+F11 to pause or resume
+and Ctrl+Alt+F12 to exit.
 
 ## Windows limitations and safety
 
@@ -250,3 +255,18 @@ PYTHONPATH=src python -m unittest discover -s tests
 X11 and Wayland require materially different capture/injection mechanisms
 (Wayland commonly requires compositor support or an input daemon using
 `uinput`), so a superficial Linux global hook is deliberately not included.
+
+## License and dependencies
+
+The original Lang Checker code is licensed under the [Apache License 2.0](LICENSE).
+[NOTICE](NOTICE) credits the original developer, Arad Pilevar. Bundled Python
+packages, language datasets, the Python runtime, and installer components retain
+their own licenses. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the
+resolved versions and required attributions; the complete texts are in
+[`licenses/`](licenses/). In particular, `wordfreq` language data is separately
+licensed and is not covered by the project's Apache license.
+
+`uv.lock` pins cross-platform runtime and build dependencies with package
+hashes. `sbom/runtime.cdx.json` records the resolved runtime components in
+CycloneDX format. CI checks the locked inventory, copied license texts, SBOM,
+vulnerabilities, tests, and Windows installer contents before a release can run.

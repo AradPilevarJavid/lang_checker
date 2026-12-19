@@ -1,9 +1,26 @@
+# Copyright 2026 Arad Pilevar
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, TypeVar
+from urllib.parse import urlparse
+
+
+def _number(value: object, name: str, *, minimum: float = 0.0) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    if not math.isfinite(value) or value < minimum:
+        raise ValueError(f"{name} must be finite and at least {minimum}")
+
+
+def _words(value: object, name: str) -> None:
+    if not isinstance(value, tuple) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{name} must be a list of strings")
 
 
 @dataclass(frozen=True)
@@ -16,12 +33,40 @@ class DetectionConfig:
     always_correct: tuple[str, ...] = ()
     never_correct: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        for name in ("minimum_length", "maximum_length"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.maximum_length < self.minimum_length:
+            raise ValueError("maximum_length must be at least minimum_length")
+        for name in ("maximum_english_zipf", "minimum_persian_zipf", "minimum_score_margin"):
+            _number(getattr(self, name), name)
+        _words(self.always_correct, "always_correct")
+        _words(self.never_correct, "never_correct")
+
 
 @dataclass(frozen=True)
 class WindowsConfig:
     switch_hotkey: str = "alt+shift"
     boundary_keys: tuple[str, ...] = ("space", "tab", "enter")
     require_english_layout: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.switch_hotkey, str):
+            raise ValueError("switch_hotkey must be a string")
+        keys = self.switch_hotkey.lower().split("+")
+        if len(keys) < 2 or len(set(keys)) != len(keys) or any(
+            key not in {"alt", "shift", "ctrl", "win", "space"} for key in keys
+        ):
+            raise ValueError("switch_hotkey must contain distinct supported keys")
+        _words(self.boundary_keys, "boundary_keys")
+        if not self.boundary_keys or any(
+            key not in {"space", "tab", "enter"} for key in self.boundary_keys
+        ):
+            raise ValueError("boundary_keys must use space, tab, or enter")
+        if type(self.require_english_layout) is not bool:
+            raise ValueError("require_english_layout must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -37,6 +82,22 @@ class UpdateConfig:
     expected_publisher_subject: str | None = None
     allowed_publisher_thumbprints: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ValueError("updates.enabled must be a boolean")
+        if not isinstance(self.manifest_url, str):
+            raise ValueError("updates.manifest_url must be a string")
+        if self.manifest_url:
+            parsed = urlparse(self.manifest_url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("updates.manifest_url must use HTTPS without credentials")
+        _number(self.check_interval_hours, "updates.check_interval_hours", minimum=1.0)
+        if self.expected_publisher_subject is not None and not isinstance(
+            self.expected_publisher_subject, str
+        ):
+            raise ValueError("expected_publisher_subject must be a string")
+        _words(self.allowed_publisher_thumbprints, "allowed_publisher_thumbprints")
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -49,6 +110,8 @@ T = TypeVar("T")
 
 
 def _construct(cls: type[T], values: dict[str, Any]) -> T:
+    if not isinstance(values, dict):
+        raise ValueError(f"{cls.__name__} section must be a JSON object")
     allowed = {item.name for item in fields(cls)}
     unknown = set(values) - allowed
     if unknown:
@@ -63,6 +126,8 @@ def _construct(cls: type[T], values: dict[str, Any]) -> T:
         "allowed_publisher_thumbprints",
     ):
         if name in normalized:
+            if not isinstance(normalized[name], list):
+                raise ValueError(f"{name} must be a JSON array")
             normalized[name] = tuple(normalized[name])
     return cls(**normalized)
 

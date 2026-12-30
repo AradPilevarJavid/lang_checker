@@ -8,8 +8,9 @@ priority: optional
 maintainer: Arad Pilevar
 description: |
   Classify Persian words typed with the English keyboard layout.
-  This Linux package provides the command-line detector (--check and --stdin);
-  the global keyboard hook is Windows-only.
+  Includes manual command-line detection and an X11-only automatic backend.
+  Wayland sessions are not supported for global capture; use an X11 session
+  or the command-line options.
 homepage: https://github.com/AradPilevarJavid/lang_checker
 license: Apache-2.0
 contents:

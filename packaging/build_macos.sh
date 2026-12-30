@@ -52,13 +52,21 @@ install -m644 sbom/runtime.cdx.json "$stage/sbom/runtime.cdx.json"
 cat > "$stage/README.txt" <<EOF
 Lang Checker $version for macOS ($arch)
 
-The global keyboard hook is a Windows feature. This macOS package contains the
-command-line word detector:
+This package contains the command-line detector and the experimental native
+macOS automatic backend (Quartz event tap, Text Input Sources, and Accessibility
+permission):
 
   LangChecker --check sghl
   LangChecker --stdin
+  LangChecker --doctor
+  LangChecker
 
-To install the command for the current user, open this disk image in Finder or
+Automatic correction requires Accessibility permission in System Settings >
+Privacy & Security > Accessibility and an enabled Persian input source. The
+native macOS backend has not been live-validated on physical hardware in this
+repository's CI; verify it on your macOS version before relying on it.
+
+To install the commands for the current user, open this disk image in Finder or
 run in Terminal (replace the volume path if macOS mounted it elsewhere):
 
   mkdir -p ~/.local/bin

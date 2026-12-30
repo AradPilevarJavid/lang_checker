@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, TypeVar
@@ -46,6 +48,27 @@ class DetectionConfig:
         _words(self.never_correct, "never_correct")
 
 
+def _validate_keyboard(
+    switch_hotkey: object,
+    boundary_keys: object,
+    require_english_layout: object,
+) -> None:
+    if not isinstance(switch_hotkey, str):
+        raise ValueError("switch_hotkey must be a string")
+    keys = switch_hotkey.lower().split("+")
+    if len(keys) < 2 or len(set(keys)) != len(keys) or any(
+        key not in {"alt", "shift", "ctrl", "win", "space"} for key in keys
+    ):
+        raise ValueError("switch_hotkey must contain distinct supported keys")
+    _words(boundary_keys, "boundary_keys")
+    if not boundary_keys or any(
+        key not in {"space", "tab", "enter"} for key in boundary_keys
+    ):
+        raise ValueError("boundary_keys must use space, tab, or enter")
+    if type(require_english_layout) is not bool:
+        raise ValueError("require_english_layout must be a boolean")
+
+
 @dataclass(frozen=True)
 class WindowsConfig:
     switch_hotkey: str = "alt+shift"
@@ -53,13 +76,34 @@ class WindowsConfig:
     require_english_layout: bool = True
 
     def __post_init__(self) -> None:
-        if not isinstance(self.switch_hotkey, str):
-            raise ValueError("switch_hotkey must be a string")
-        keys = self.switch_hotkey.lower().split("+")
-        if len(keys) < 2 or len(set(keys)) != len(keys) or any(
-            key not in {"alt", "shift", "ctrl", "win", "space"} for key in keys
-        ):
-            raise ValueError("switch_hotkey must contain distinct supported keys")
+        _validate_keyboard(
+            self.switch_hotkey,
+            self.boundary_keys,
+            self.require_english_layout,
+        )
+
+
+@dataclass(frozen=True)
+class LinuxConfig:
+    switch_hotkey: str = "alt+shift"
+    boundary_keys: tuple[str, ...] = ("space", "tab", "enter")
+    require_english_layout: bool = True
+
+    def __post_init__(self) -> None:
+        _validate_keyboard(
+            self.switch_hotkey,
+            self.boundary_keys,
+            self.require_english_layout,
+        )
+
+
+@dataclass(frozen=True)
+class MacOSConfig:
+    boundary_keys: tuple[str, ...] = ("space", "tab", "enter")
+    require_english_layout: bool = True
+    persian_input_source_id: str | None = None
+
+    def __post_init__(self) -> None:
         _words(self.boundary_keys, "boundary_keys")
         if not self.boundary_keys or any(
             key not in {"space", "tab", "enter"} for key in self.boundary_keys
@@ -67,6 +111,11 @@ class WindowsConfig:
             raise ValueError("boundary_keys must use space, tab, or enter")
         if type(self.require_english_layout) is not bool:
             raise ValueError("require_english_layout must be a boolean")
+        if self.persian_input_source_id is not None and (
+            not isinstance(self.persian_input_source_id, str)
+            or not self.persian_input_source_id.strip()
+        ):
+            raise ValueError("persian_input_source_id must be a non-empty string or null")
 
 
 @dataclass(frozen=True)
@@ -103,6 +152,8 @@ class UpdateConfig:
 class AppConfig:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     windows: WindowsConfig = field(default_factory=WindowsConfig)
+    linux: LinuxConfig = field(default_factory=LinuxConfig)
+    macos: MacOSConfig = field(default_factory=MacOSConfig)
     updates: UpdateConfig = field(default_factory=UpdateConfig)
 
 
@@ -132,13 +183,31 @@ def _construct(cls: type[T], values: dict[str, Any]) -> T:
     return cls(**normalized)
 
 
+def default_config_candidates() -> tuple[Path, ...]:
+    candidates = [Path("config.json")]
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        if base:
+            candidates.append(Path(base) / "LangChecker" / "config.json")
+    elif sys.platform == "darwin":
+        candidates.append(
+            Path.home() / "Library" / "Application Support" / "LangChecker" / "config.json"
+        )
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME")
+        root = Path(base) if base else Path.home() / ".config"
+        candidates.append(root / "lang-checker" / "config.json")
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "config.json")
+    return tuple(candidates)
+
+
 def load_config(path: Path | None = None) -> AppConfig:
     selected = path
     if selected is None:
-        default = Path("config.json")
-        if not default.exists():
+        selected = next((candidate for candidate in default_config_candidates() if candidate.exists()), None)
+        if selected is None:
             return AppConfig()
-        selected = default
 
     try:
         raw = json.loads(selected.read_text(encoding="utf-8"))
@@ -147,11 +216,19 @@ def load_config(path: Path | None = None) -> AppConfig:
 
     if not isinstance(raw, dict):
         raise ValueError("Configuration root must be a JSON object")
-    unknown = set(raw) - {"detection", "windows", "updates"}
+    unknown = set(raw) - {"detection", "windows", "linux", "macos", "updates"}
     if unknown:
         raise ValueError(f"Unknown configuration section(s): {', '.join(sorted(unknown))}")
 
     detection = _construct(DetectionConfig, raw.get("detection", {}))
     windows = _construct(WindowsConfig, raw.get("windows", {}))
+    linux = _construct(LinuxConfig, raw.get("linux", {}))
+    macos = _construct(MacOSConfig, raw.get("macos", {}))
     updates = _construct(UpdateConfig, raw.get("updates", {}))
-    return AppConfig(detection=detection, windows=windows, updates=updates)
+    return AppConfig(
+        detection=detection,
+        windows=windows,
+        linux=linux,
+        macos=macos,
+        updates=updates,
+    )

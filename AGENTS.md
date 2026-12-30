@@ -16,14 +16,21 @@ changes, unless the user already asked for that action.
 
 ## Project Structure & Module Organization
 
-`src/main.py` is the CLI and Windows entry point. The `src/lang_checker/` package
-separates configuration (`config.py`), English-key to Persian mapping
-(`mapping.py`), word classification (`detector.py`), the Win32 keyboard hook
-(`windows.py`), the signed-update coordinator (`updates.py`), and generated
-release metadata (`release_info.py`, `version.py`).
+`src/main.py` is the CLI entry point. The `src/lang_checker/` package separates
+configuration (`config.py`), English-key to Persian mapping (`mapping.py`), word
+classification (`detector.py`), the shared engine/service/backend contract
+(`engine.py`, `service.py`, `backend.py`, `backends.py`, `errors.py`,
+`single_instance.py`), platform backends (`windows.py`, experimental
+`linux_x11.py` and `macos.py`), onboarding helpers (`diagnostics.py`,
+`startup.py`), the signed-update coordinator (`updates.py`), and generated
+release metadata (`release_info.py`, `version.py`). `ARCHITECTURE.md` describes
+the layers, platform limitations, and GUI integration plan.
 
-Tests live in `tests/test_detector.py` (mapping, detector, updater) and
-`tests/test_packaging.py` (installer, workflows, PyInstaller spec, config).
+Tests live in `tests/test_detector.py` (mapping, detector, updater),
+`tests/test_architecture.py` (engine, service, backend selection, config,
+startup, diagnostics), `tests/test_platforms.py` (platform helper and
+unavailable-backend paths), and `tests/test_packaging.py` (installer, workflows,
+PyInstaller spec, config).
 `config.example.json` documents configurable thresholds, shortcuts, and update
 settings. `README.md` covers installation, releases, and platform limitations.
 `PRIVACY.md`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, and
@@ -35,8 +42,9 @@ Packaging and release helpers live in `packaging/`: `build.ps1`, `installer.iss`
 `check_build_licenses.py`, `check_sbom.py`, and `linux/` (desktop entry, icons,
 and `nfpm.yaml`). Windows builds the signed Inno installer. Linux builds `.deb`,
 `.rpm`, and AppImage with `langchecker` under `/usr/bin`; macOS builds arm64 and
-x86_64 DMGs containing the `LangChecker` command. Linux and macOS packages
-provide the command-line detector only because the global hook is Win32-specific.
+x86_64 DMGs containing the `LangChecker` command. Linux X11 and macOS now include experimental native backends; global capture on
+Wayland is unsupported, and Linux/macOS packages still expose manual CLI use on
+every platform. See `ARCHITECTURE.md` and `README.md` for validation limits.
 
 ## Build, Test, and Development Commands
 
@@ -49,6 +57,7 @@ uv sync --frozen
 uv run --frozen python src/main.py --check sghl
 uv run --frozen python src/main.py --stdin
 uv run --frozen python src/main.py --version
+uv run --frozen python src/main.py --doctor
 uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python packaging/check_licenses.py
 uv run --frozen python packaging/check_sbom.py

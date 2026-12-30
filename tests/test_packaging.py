@@ -25,7 +25,8 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("Type: filesandordirs", script)
         self.assertIn('Name: "{autodesktop}\\{#AppName}"', script)
         self.assertIn('Name: "{group}\\{#AppName}"', script)
-        self.assertIn('Name: "{userstartup}\\{#AppName}"', script)
+        self.assertIn('Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"', script)
+        self.assertIn('ValueName: "LangChecker"', script)
         self.assertIn('#define AppName "Lang Checker"', script)
         self.assertIn('Flags: unchecked', script)
 
@@ -132,6 +133,7 @@ class PackagingTests(unittest.TestCase):
             "packaging/build_linux.sh",
             "packaging/build_macos.sh",
             "dist/LangChecker.exe",
+            "--doctor",
         ):
             self.assertIn(expected, workflow)
 
@@ -208,6 +210,9 @@ class PackagingTests(unittest.TestCase):
         spec = (ROOT / "packaging" / "lang_checker.spec").read_text(encoding="utf-8")
         self.assertIn('src_root / "main.py"', spec)
         self.assertIn('name="LangChecker"', spec)
+        self.assertIn("lang_checker.linux_x11", spec)
+        self.assertIn("lang_checker.macos", spec)
+        self.assertIn("lang_checker.windows", spec)
         self.assertNotIn("tests", spec)
         self.assertNotIn("config.example.json", spec)
 

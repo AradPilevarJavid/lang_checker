@@ -1,34 +1,83 @@
 # Persian Wrong-Layout Corrector
 
-A Windows-first Python utility that watches global keyboard input and corrects
-Persian words accidentally typed while an English keyboard layout is active.
-For example, `sghl` is replaced with `سلام`.
+A Python utility that watches keyboard input and corrects Persian words
+accidentally typed while an English keyboard layout is active. For example,
+`sghl` is replaced with `سلام`.
 
 The Windows shipping path uses a native Win32 `WH_KEYBOARD_LL` hook and
-`SendInput`. Linux and macOS release packages provide the command-line detector
-(`--check WORD` and `--stdin`); global keyboard correction is Windows-only.
+`SendInput`. Linux X11 and macOS now have opt-in native backends built on the
+same service, engine, and configuration model; they are **experimental** and not
+yet live-validated across desktop environments or macOS hardware. Global
+capture on Wayland is deliberately unsupported. Manual detection and
+correction work on every platform.
 
-**Controls:** Ctrl+Alt+F11 pauses or resumes correction; Ctrl+Alt+F12 exits.
-See [PRIVACY.md](PRIVACY.md) for what the global hook reads and how updates work.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the shared layers, backend contract,
+platform limitations, and GUI integration plan. See [PRIVACY.md](PRIVACY.md) for
+what each backend reads and how updates work.
 
-## How it works
+## Platform support
 
-The hook builds one word from physical keys while the foreground window uses an
-English layout. On Space, Tab, or Enter it:
+| Platform | Automatic correction | Notes |
+| --- | --- | --- |
+| Windows | Supported shipping path | Win32 low-level keyboard hook and `SendInput`; requires Persian (Standard) and English layouts. |
+| Linux X11 | Experimental | Requires `libX11`, `libXtst`, an X11 `DISPLAY`, and English/Persian XKB layouts. XRecord cannot swallow the original boundary key, so correction deletes/reinserts and can race with very fast typing. |
+| Linux Wayland | Not supported for automatic capture | This includes KDE Plasma, GNOME, and Hyprland Wayland sessions. Use `--check`, `--stdin`, or `--correct`; `--doctor` explains the limitation. |
+| macOS | Experimental | Requires Accessibility permission and an enabled Persian input source. Uses `CGEventTap`, Text Input Sources, and Unicode injection. Validate on your macOS version and hardware before relying on it. |
 
-1. Maps the physical English keys to the standard Windows Persian layout.
-2. Uses `wordfreq` scores to require unlikely English and plausible Persian.
-3. Suppresses the boundary key, sends one backspace per original character,
-   sends the configured Windows layout-switch hotkey, injects the exact Persian
-   Unicode text, and finally reinserts the boundary.
-4. Leaves the newly selected Persian layout active.
+Controls: **Ctrl+Alt+F11** pauses or resumes correction; **Ctrl+Alt+F12** exits
+on Windows, Linux X11, and macOS. On X11 and macOS the pause/exit keys are
+observed by the backend and may still reach the focused application; the Windows
+hook suppresses them.
 
-Only the current word is rewritten. Backspace edits the internal word buffer;
-navigation, shortcuts, and other non-word keys discard it. Boundaries are kept
-to whitespace because several US punctuation keys produce Persian letters
-(`;` -> `ک`, `'` -> `گ`, `,` -> `و`).
+## Quick start from source
 
-## Install and run on Windows
+Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) are recommended; the
+runtime dependency is `wordfreq==3.1.1`.
+
+```bash
+uv sync --frozen
+uv run --frozen python src/main.py --doctor
+uv run --frozen python src/main.py --check sghl
+uv run --frozen python src/main.py --correct sghl
+```
+
+`--doctor` reports the detected platform/session, keyboard layouts, required
+libraries or permissions, and actionable next steps. `--check` and `--correct`
+do not start a keyboard hook or require display access.
+
+To start automatic correction from source:
+
+```bash
+uv run --frozen python src/main.py --backend auto
+```
+
+`--backend` accepts `auto`, `windows`, `x11`, `macos`, or `none`. `none`
+selects manual-only operation: in the CLI it prints guidance and exits, while a
+programmatic `CorrectionService` has no backend and still supports manual
+correction and classification. `--verbose` logs candidate words and decisions;
+normal mode never logs typed words.
+
+Configuration lookup checks `config.json` in the current directory, then a
+per-user location (`%LOCALAPPDATA%\LangChecker\config.json` on Windows,
+`~/.config/lang-checker/config.json` on Linux, and
+`~/Library/Application Support/LangChecker/config.json` on macOS). Pass
+`--config path/to/config.json` to select an explicit file. Copy
+`config.example.json` as a starting point.
+
+### Start at login
+
+```bash
+uv run --frozen python src/main.py --startup status
+uv run --frozen python src/main.py --startup enable
+uv run --frozen python src/main.py --startup disable
+```
+
+This registers the current launch command as a Windows HKCU Run value, an XDG
+autostart desktop entry, or a macOS LaunchAgent plist. The installer also offers
+an unchecked-at-install startup task using the same Windows Run value. Startup
+registration stores only the launch command, not configuration or keystrokes.
+
+### Windows installation
 
 Install **Persian (Standard)** and English keyboard layouts in Windows first,
 and configure the same switching shortcut in both Windows and this program.
@@ -37,8 +86,165 @@ and configure the same switching shortcut in both Windows and this program.
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python src\main.py --doctor
 python src\main.py
 ```
+
+Run `--doctor` before the first hook start to confirm both layouts, the
+configured shortcut, and the backend choice.
+
+### Linux X11 prerequisites
+
+The automatic backend is limited to X11. Install the X11 test library and
+ensure `setxkbmap`/XKB layouts are available. On Debian/Ubuntu:
+
+```bash
+sudo apt-get install libx11-6 libxtst6
+```
+
+Then run `langchecker --doctor` (or `python src/main.py --doctor`) from an X11
+session. The backend looks for an English XKB layout (`us`, `gb`, `au`, `ca`,
+`nz`, or `ie`) and a Persian layout (`ir` or `fa`). Use X11 session types such
+as `x11` in `$XDG_SESSION_TYPE` or a `DISPLAY` with no Wayland session type.
+Wayland sessions are rejected with actionable diagnostics instead of a partial
+hook.
+
+### macOS permissions
+
+Automatic correction needs Accessibility permission in **System Settings >
+Privacy & Security > Accessibility** and an enabled Persian input source. Run
+`LangChecker --doctor` from the installed command or `python src/main.py
+--doctor` from source. The backend can prompt once for Accessibility permission;
+if permission is denied, start fails with instructions to grant it and retry.
+
+## How correction works
+
+The shared engine builds one candidate word from physical keys while the active
+layout is English. On a word boundary it:
+
+1. Maps physical English keys to the standard Windows Persian layout.
+2. Uses `wordfreq` scores to require unlikely English and plausible Persian.
+3. Rewrites the current word and leaves the newly selected Persian layout
+   active.
+
+Only the current word is rewritten. Backspace edits the internal word buffer;
+navigation, shortcuts, and other non-word keys discard it. Boundaries are kept
+to whitespace because several US punctuation keys produce Persian letters
+(`;` -> `ک`, `'` -> `گ`, `,` -> `و`).
+
+The Windows and macOS backends suppress the original boundary key before
+rewriting. The X11 `XRecord` backend is observe-only, so it waits briefly for the
+boundary key to reach the application, deletes the word plus boundary, switches
+layout, injects Persian text, and reinserts the boundary; fast typing during that
+window can race.
+
+## Configuration
+
+`config.example.json` documents every setting. Supported sections are
+`detection`, `windows`, `linux`, `macos`, and `updates`:
+
+- `detection`: word-length threshold, maximum buffer, layout-switch hotkey,
+  `always_correct`, `never_correct`, and per-platform validation controls.
+- `windows`: `switch_hotkey`, `boundary_keys`, and `require_english_layout`.
+- `linux`: `switch_hotkey`, `boundary_keys`, and `require_english_layout`.
+- `macos`: `boundary_keys`, `require_english_layout`, and optional
+  `persian_input_source_id`.
+- `updates`: Windows installer update checks, interval, manifest URL, and
+  enable/disable. Publisher subjects and certificate thumbprints are embedded
+  release metadata and cannot be overridden in user configuration.
+
+Supported shortcut components are `alt`, `shift`, `ctrl`, `win`, and `space`;
+common values include `alt+shift`, `ctrl+shift`, and `win+space`.
+
+The conservative default skips words shorter than three keys. Add specific
+short words to `always_correct`, or known technical terms/usernames to
+`never_correct`. Classify a word without installing a hook:
+
+```bash
+uv run --frozen python src/main.py --check sghl
+uv run --frozen python src/main.py --correct sghl
+printf 'sghl\n' | uv run --frozen python src/main.py --stdin
+```
+
+## Programmatic service API
+
+A future GUI or tray application should use `CorrectionService` instead of
+starting a backend directly:
+
+```python
+from lang_checker import BackendCallbacks, CorrectionService, load_config
+
+service = CorrectionService.from_config(
+    load_config(),
+    callbacks=BackendCallbacks(
+        on_correction=lambda original, replacement: print(original, "->", replacement),
+        on_state_change=lambda state: print("state:", state),
+        on_pause_change=lambda paused: print("paused:", paused),
+        on_exit=lambda: print("exit requested"),
+    ),
+)
+service.correct_word("sghl")        # "سلام"
+service.correct_text("hello sghl")  # "hello سلام"
+service.start()                     # non-blocking
+print(service.status())
+service.pause()
+service.resume()
+service.stop()
+```
+
+`service.run()` blocks until stop, handles single-instance locking, and always
+releases resources. `service.status()` reports backend state, pause state, and
+capabilities for UI display. See [ARCHITECTURE.md](ARCHITECTURE.md) for callback
+and lifecycle details.
+
+## Windows limitations and safety
+
+- `SendInput` is subject to User Interface Privilege Isolation (UIPI). A
+  non-elevated process cannot inject into an elevated application. Run this
+  utility at the same integrity level as the target; only elevate it if
+  correction inside administrator windows is truly needed.
+- Secure desktops (UAC consent UI, sign-in, Ctrl+Alt+Delete) do not accept this
+  process's hook/input. Some games and applications using raw input may bypass
+  normal hooks or ignore Unicode input.
+- Password fields are not reliably identifiable from a global low-level hook.
+  Pause/exit the utility before entering secrets if global capture is
+  unacceptable in your threat model.
+- Keyboard hooks and synthesized input can trigger endpoint-security or
+  antivirus heuristics. Code signing and transparent deployment help; do not
+  attempt to evade security products.
+- The low-level hook intentionally ignores events marked as injected, preventing
+  its own backspaces and Unicode input from feeding back into detection.
+- Switching assumes the configured shortcut cycles from English to Persian.
+  If more than two layouts are enabled, a cycling shortcut such as Alt+Shift
+  might select a third layout. Prefer a Windows shortcut that deterministically
+  selects Persian, or keep only the two relevant layouts enabled.
+- The included mapping targets Windows **Persian (Standard)** (KLID `00050429`),
+  not the older Windows **Persian** layout (`00000429`). The two differ on keys
+  such as `M` and backslash.
+- A per-user single-instance guard rejects a second automatic process while the
+  first is running.
+
+## Linux and macOS limitations
+
+- **Linux X11:** Experimental. XRecord cannot suppress original keys, so the
+  boundary key reaches the application before the rewrite and the backend uses a
+  short delete/reinsert window. Pause/exit hotkeys are also not suppressed.
+  Injection uses an unused X11 keycode remapped temporarily to Unicode keysyms;
+  applications that ignore synthetic Unicode events cannot be corrected.
+- **Wayland:** No global capture. The project does not install root input
+  daemons, `uinput` helpers, or compositor-specific extensions. KDE Plasma
+  Wayland, GNOME Wayland, and Hyprland are explicitly unsupported for automatic
+  correction; manual commands and the service API still work.
+- **macOS:** Experimental and not live-validated in CI. It relies on
+  Accessibility permission, Quartz event taps, and Text Input Sources. The
+  physical key table covers the mapped English keys; non-US physical keyboards
+  or custom layouts may need validation. Custom Persian input source identifiers
+  can be pinned in config.
+- The shared mapping matches the standard Windows Persian layout. Linux and
+  macOS Persian input sources differ in some places and must be validated before
+  claiming full parity.
+- Native backends are dynamic ecosystem code: test with `--doctor` and a small
+  amount of scratch text before relying on them.
 
 ## Build release packages
 
@@ -71,10 +277,11 @@ The manifest contains the final signed installer's SHA-256 and the GitHub
 `releases/latest/download` URL used by the installed application. The installer
 places the application under the user's local application data directory,
 creates a Start Menu shortcut, offers an optional desktop shortcut, and offers
-startup-at-sign-in unchecked by default. The installer registers normally in
-Windows installed-apps/programs and uses the same AppId and directory for safe
-in-place upgrades. Uninstall removes the executable and installer-created
-shortcuts while preserving user-created files such as `config.json`.
+startup-at-sign-in unchecked by default using the HKCU Run value. The installer
+registers normally in Windows installed-apps/programs and uses the same AppId
+and directory for safe in-place upgrades. Uninstall removes the executable and
+installer-created shortcuts while preserving user-created files such as
+`config.json`.
 
 The build fails before producing release artifacts if certificate thumbprints,
 `signtool.exe`, a signing certificate thumbprint, or a timestamp URL are not
@@ -103,8 +310,9 @@ verifies the PyInstaller executable, and writes:
 It downloads pinned copies of `nfpm`, `appimagetool`, and the AppImage runtime
 into `.build-tools/` and verifies their SHA-256 hashes. These packages install
 `langchecker` under `/usr/bin` (or inside the AppImage) and include the desktop
-entry, icon, license notices, and SBOM. They expose the command-line detector
-only; the global keyboard hook is Windows-only.
+entry, icon, license notices, and SBOM. They expose the manual command-line
+detector and the experimental X11 automatic backend (subject to the limitations
+above); they do not install X11 libraries or require Wayland support.
 
 ### macOS
 
@@ -119,24 +327,26 @@ The script builds and verifies the PyInstaller executable and writes:
 - `dist/release/LangChecker-<version>-macOS-arm64.dmg`
 - `dist/release/LangChecker-<version>-macOS-x86_64.dmg`
 
-The disk image contains the `LangChecker` command-line binary, install notes,
-license notices, and the SBOM. Global keyboard correction is Windows-only, so
-use `LangChecker --check WORD` or `LangChecker --stdin` on macOS.
+The disk image contains the `LangChecker` binary, install notes, license
+notices, and the SBOM. The binary exposes the manual command-line detector and
+the experimental native macOS automatic backend. Accessibility permission and a
+Persian input source are required for automatic correction; see the install
+notes in the disk image.
 
 ### Future release procedure
 
-`.github\workflows\ci.yml` runs the unit tests, CLI check, dependency check,
-and Windows hook import on pushes to `master` and pull requests. It tests
-Python 3.11, 3.12, and 3.14 on Linux, Windows, and macOS, then builds and
-verifies unsigned packages on Windows, Linux, and macOS. The release workflow
-runs the same checks for the tagged source before the release jobs start.
+`.github\workflows\ci.yml` runs the unit tests, CLI checks, environment
+diagnostics, dependency check, and platform import checks on pushes to `master`
+and pull requests. It tests Python 3.11, 3.12, and 3.14 on Linux, Windows, and
+macOS, then builds and verifies unsigned packages on Windows, Linux, and macOS.
+The release workflow runs the same checks for the tagged source before the
+release jobs start.
 
-Release automation is defined in
-`.github\workflows\release.yml`. A push of a tag matching `vMAJOR.MINOR.PATCH`
-starts the release jobs for Windows, Linux, and macOS. The workflow also
-supports manually rerunning an existing tag with `workflow_dispatch`; it always
-checks out that tag and validates it against `[project].version` in
-`pyproject.toml`.
+Release automation is defined in `.github\workflows\release.yml`. A push of a tag
+matching `vMAJOR.MINOR.PATCH` starts the release jobs for Windows, Linux, and
+macOS. The workflow also supports manually rerunning an existing tag with
+`workflow_dispatch`; it always checks out that tag and validates it against
+`[project].version` in `pyproject.toml`.
 
 Configure these GitHub Actions **environment secrets** in the `release`
 environment:
@@ -188,7 +398,7 @@ boundary. Release installers should be Authenticode-signed before publishing.
 
 ## Updates
 
-Updates should be published as new signed installers. The helper functions in
+Updates are a Windows installer feature. The helper functions in
 `lang_checker.updates` support a release manifest containing:
 
 ```json
@@ -227,80 +437,23 @@ reverse engineering; it authenticates the release publisher and protects the
 update installation boundary. Keep the update prompt user-controlled and do
 not silently replace a running keyboard-hook process.
 
-The updater is intentionally separate from the hook callback. The current
-Windows application starts a daemon update coordinator at launch. It checks the configured
-manifest immediately and then at the configured interval (default: 24 hours).
-When a newer release is found, a Windows confirmation dialog is shown. Only an
-explicit Yes downloads the installer; after verification, a second confirmation
-closes the hook, launches the installer, and lets the installer's existing
-post-install action start the new application. Declining, unavailable updates,
-network errors, malformed manifests, failed downloads, failed verification, or
-installer launch errors leave the current application running.
+The updater is intentionally separate from the hook callback. On Windows, the
+application starts a daemon update coordinator at launch. It checks the
+configured manifest immediately and then at the configured interval (default:
+24 hours). When a newer release is found, a Windows confirmation dialog is
+shown. Only an explicit Yes downloads the installer; after verification, a
+second confirmation closes the hook, launches the installer, and lets the
+installer's existing post-install action start the new application. Declining,
+unavailable updates, network errors, malformed manifests, failed downloads,
+failed verification, or installer launch errors leave the current application
+running. Linux and macOS builds do not run this Windows installer updater;
+update them through their package/image or build process.
 
-The default manifest endpoint is the project's GitHub release download URL.
-Set `updates.manifest_url` to another HTTPS manifest endpoint when using a
-different release channel. Set `updates.enabled` to `false` (or clear the URL)
-to disable checks. Update work runs on a daemon thread and never runs in the
-low-level keyboard-hook callback.
-
-Copy `config.example.json` to `config.json` to change thresholds or the switch
-shortcut. Supported shortcut components are `alt`, `shift`, `ctrl`, `win`, and
-`space`, so common values include `alt+shift`, `ctrl+shift`, and `win+space`.
-
-The conservative default skips words shorter than three keys. Add specific
-short words to `always_correct`, or known technical terms/usernames to
-`never_correct`. Run a classification without installing a hook:
-
-```powershell
-python src\main.py --check sghl
-```
-
-Use `--verbose` to log candidate words and decisions. Normal mode reports
-corrections without recording the words. Press Ctrl+Alt+F11 to pause or resume
-and Ctrl+Alt+F12 to exit.
-
-## Windows limitations and safety
-
-- `SendInput` is subject to User Interface Privilege Isolation (UIPI). A
-  non-elevated process cannot inject into an elevated application. Run this
-  utility at the same integrity level as the target; only elevate it if
-  correction inside administrator windows is truly needed.
-- Secure desktops (UAC consent UI, sign-in, Ctrl+Alt+Delete) do not accept this
-  process's hook/input. Some games and applications using raw input may bypass
-  normal hooks or ignore Unicode input.
-- Password fields are not reliably identifiable from a global low-level hook.
-  Pause/exit the utility before entering secrets if global capture is
-  unacceptable in your threat model.
-- Keyboard hooks and synthesized input can trigger endpoint-security or
-  antivirus heuristics. Code signing and transparent deployment help; do not
-  attempt to evade security products.
-- The low-level hook intentionally ignores events marked as injected, preventing
-  its own backspaces and Unicode input from feeding back into detection.
-- Switching assumes the configured shortcut cycles from English to Persian.
-  If more than two layouts are enabled, a cycling shortcut such as Alt+Shift
-  might select a third layout. Prefer a Windows shortcut that deterministically
-  selects Persian, or keep only the two relevant layouts enabled.
-- The included mapping targets Windows **Persian (Standard)** (KLID `00050429`),
-  not the older Windows **Persian** layout (`00000429`). The two differ on keys
-  such as `M` and backslash.
-
-## Linux and macOS command-line use
-
-The global Linux and macOS paths are not deployment features. On Arch (or
-another Linux or macOS system), use:
-
-```bash
-PYTHONPATH=src python src/main.py --check sghl
-PYTHONPATH=src python src/main.py --stdin
-PYTHONPATH=src python -m unittest discover -s tests
-```
-
-X11, Wayland, and macOS require materially different capture/injection
-mechanisms (Wayland commonly requires compositor support or an input daemon
-using `uinput`; macOS requires accessibility permissions), so a superficial
-global hook is deliberately not included. The released `.deb`, `.rpm`,
-AppImage, and macOS DMG packages therefore provide only the command-line
-detector.
+The default manifest endpoint is the project's GitHub release download URL. Set
+`updates.manifest_url` to another HTTPS manifest endpoint when using a different
+release channel. Set `updates.enabled` to `false` (or clear the URL) to disable
+checks. Update work runs on a daemon thread and never runs in the low-level
+keyboard-hook callback.
 
 ## License and dependencies
 

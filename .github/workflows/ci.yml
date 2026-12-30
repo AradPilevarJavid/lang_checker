@@ -53,6 +53,11 @@ jobs:
           PYTHONIOENCODING: utf-8
       - name: Check CLI version
         run: uv run --frozen python src/main.py --version
+      - name: Show environment diagnostics
+        continue-on-error: true
+        run: uv run --frozen python src/main.py --doctor
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Import Windows hook
         if: runner.os == 'Windows'
         run: uv run --frozen python -c "import lang_checker.windows"

@@ -5,17 +5,27 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import threading
 from ctypes import wintypes
 from typing import Callable
 
+from .backend import (
+    BackendCallbacks,
+    BackendCapabilities,
+    BackendState,
+    CorrectionBackend,
+)
 from .config import WindowsConfig
 from .detector import WrongLayoutDetector
+from .errors import BackendUnavailableError
 
-if not hasattr(ctypes, "WINFUNCTYPE"):
-    raise RuntimeError("lang_checker.windows can only be imported on Windows")
-
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_IS_WINDOWS = hasattr(ctypes, "WinDLL") and hasattr(ctypes, "WINFUNCTYPE")
+if _IS_WINDOWS:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+else:
+    user32 = None
+    kernel32 = None
 
 WH_KEYBOARD_LL = 13
 WH_MOUSE_LL = 14
@@ -130,48 +140,68 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("union", _INPUTUNION)]
 
 
-HOOKPROC = ctypes.WINFUNCTYPE(
-    LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
-)
+_FUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+HOOKPROC = _FUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
-user32.SetWindowsHookExW.argtypes = (
-    ctypes.c_int,
-    HOOKPROC,
-    wintypes.HINSTANCE,
-    wintypes.DWORD,
-)
-user32.SetWindowsHookExW.restype = wintypes.HHOOK
-user32.CallNextHookEx.argtypes = (
-    wintypes.HHOOK,
-    ctypes.c_int,
-    wintypes.WPARAM,
-    wintypes.LPARAM,
-)
-user32.CallNextHookEx.restype = LRESULT
-user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
-user32.UnhookWindowsHookEx.restype = wintypes.BOOL
-user32.GetMessageW.argtypes = (
-    ctypes.POINTER(wintypes.MSG),
-    wintypes.HWND,
-    wintypes.UINT,
-    wintypes.UINT,
-)
-user32.GetMessageW.restype = wintypes.BOOL
-user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
-user32.SendInput.restype = wintypes.UINT
-user32.GetForegroundWindow.argtypes = ()
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.GetWindowThreadProcessId.argtypes = (
-    wintypes.HWND,
-    ctypes.POINTER(wintypes.DWORD),
-)
-user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-user32.GetKeyboardLayout.argtypes = (wintypes.DWORD,)
-user32.GetKeyboardLayout.restype = wintypes.HANDLE
-user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
-user32.GetAsyncKeyState.restype = wintypes.SHORT
-kernel32.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
-kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+WM_QUIT = 0x0012
+
+
+def _configure_bindings() -> None:
+    user32.SetWindowsHookExW.argtypes = (
+        ctypes.c_int,
+        HOOKPROC,
+        wintypes.HINSTANCE,
+        wintypes.DWORD,
+    )
+    user32.SetWindowsHookExW.restype = wintypes.HHOOK
+    user32.CallNextHookEx.argtypes = (
+        wintypes.HHOOK,
+        ctypes.c_int,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    )
+    user32.CallNextHookEx.restype = LRESULT
+    user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+    user32.GetMessageW.argtypes = (
+        ctypes.POINTER(wintypes.MSG),
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.UINT,
+    )
+    user32.GetMessageW.restype = wintypes.BOOL
+    user32.PostThreadMessageW.argtypes = (
+        wintypes.DWORD,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    )
+    user32.PostThreadMessageW.restype = wintypes.BOOL
+    user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    user32.SendInput.restype = wintypes.UINT
+    user32.GetForegroundWindow.argtypes = ()
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetKeyboardLayout.argtypes = (wintypes.DWORD,)
+    user32.GetKeyboardLayout.restype = wintypes.HANDLE
+    user32.GetKeyboardLayoutList.argtypes = (
+        ctypes.c_int,
+        ctypes.POINTER(wintypes.HKL),
+    )
+    user32.GetKeyboardLayoutList.restype = ctypes.c_int
+    user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
+    user32.GetAsyncKeyState.restype = wintypes.SHORT
+    kernel32.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+
+if _IS_WINDOWS:
+    _configure_bindings()
 
 
 VK_TO_KEY = {
@@ -294,10 +324,25 @@ def _is_english_language(language_id: int) -> bool:
     return (language_id & 0x03FF) == 0x09
 
 
-class WindowsKeyboardCorrector:
+class WindowsKeyboardCorrector(CorrectionBackend):
+    name = "windows"
+    capabilities = BackendCapabilities(
+        global_capture=True,
+        layout_switching=True,
+        unicode_injection=True,
+    )
+
     def __init__(
-        self, detector: WrongLayoutDetector, config: WindowsConfig | None = None
+        self,
+        detector: WrongLayoutDetector,
+        config: WindowsConfig | None = None,
+        callbacks: BackendCallbacks | None = None,
     ) -> None:
+        if not _IS_WINDOWS:
+            raise BackendUnavailableError(
+                "The Windows keyboard backend can only run on Windows."
+            )
+        super().__init__(callbacks)
         self.detector = detector
         self.config = config or WindowsConfig()
         self._hotkey = _parse_hotkey(self.config.switch_hotkey)
@@ -318,44 +363,80 @@ class WindowsKeyboardCorrector:
         self._suppressed_keyups: set[int] = set()
         self._foreground_window: int | None = None
         self._thread_id: int | None = None
-        self._paused = False
+        self._thread: threading.Thread | None = None
+        self._ready = threading.Event()
+        self._stop_requested = False
+        self._error: BaseException | None = None
+        self._on_ready: Callable[[], None] | None = None
+        self._state_lock = threading.RLock()
 
-    def run(self, *, on_ready: Callable[[], None] | None = None) -> None:
-        # wordfreq loads its language data lazily. Warm both models before the
-        # low-level hook is installed so its callback never pays that cost.
-        self.detector.analyze("sghl")
+    def start(self, *, on_ready: Callable[[], None] | None = None) -> None:
+        with self._state_lock:
+            if self.state in (
+                BackendState.STARTING,
+                BackendState.RUNNING,
+                BackendState.PAUSED,
+                BackendState.STOPPING,
+            ):
+                raise RuntimeError("The Windows keyboard backend is already active")
+            self._ready.clear()
+            self._stop_requested = False
+            self._error = None
+            self._on_ready = on_ready
+            self._transition(BackendState.STARTING)
+            self._thread = threading.Thread(
+                target=self._run_loop,
+                name="lang-checker-windows-hook",
+                daemon=True,
+            )
+            self._thread.start()
+        self._ready.wait()
+        if self._error is not None:
+            error = self._error
+            self._error = None
+            raise error
 
-        self._thread_id = kernel32.GetCurrentThreadId()
-        module = kernel32.GetModuleHandleW(None)
-        self._hook = user32.SetWindowsHookExW(
-            WH_KEYBOARD_LL, self._callback, module, 0
-        )
-        if not self._hook:
-            raise ctypes.WinError(ctypes.get_last_error())
-        self._mouse_hook = user32.SetWindowsHookExW(
-            WH_MOUSE_LL, self._mouse_callback, module, 0
-        )
-        if not self._mouse_hook:
-            user32.UnhookWindowsHookEx(self._hook)
-            self._hook = None
-            raise ctypes.WinError(ctypes.get_last_error())
-
-        logging.info(
-            "Listening globally; boundary=%s, layout hotkey=%s. Ctrl+Alt+F11 pauses; Ctrl+Alt+F12 exits.",
-            "+".join(self.config.boundary_keys),
-            self.config.switch_hotkey,
-        )
-        if on_ready is not None:
-            on_ready()
-        message = wintypes.MSG()
+    def _run_loop(self) -> None:
         try:
+            self.detector.analyze("sghl")
+
+            self._thread_id = int(kernel32.GetCurrentThreadId())
+            module = kernel32.GetModuleHandleW(None)
+            hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._callback, module, 0)
+            if not hook:
+                raise ctypes.WinError(ctypes.get_last_error())
+            self._hook = hook
+            mouse_hook = user32.SetWindowsHookExW(
+                WH_MOUSE_LL, self._mouse_callback, module, 0
+            )
+            if not mouse_hook:
+                raise ctypes.WinError(ctypes.get_last_error())
+            self._mouse_hook = mouse_hook
+
+            logging.info(
+                "Listening globally; boundary=%s, layout hotkey=%s. Ctrl+Alt+F11 pauses; Ctrl+Alt+F12 exits.",
+                "+".join(self.config.boundary_keys),
+                self.config.switch_hotkey,
+            )
+            self._transition(BackendState.RUNNING)
+            if self._on_ready is not None:
+                self._on_ready()
+            self._ready.set()
+            if self._stop_requested:
+                return
+
+            message = wintypes.MSG()
             result = user32.GetMessageW(ctypes.byref(message), None, 0, 0)
             while result not in (0, -1):
                 user32.TranslateMessage(ctypes.byref(message))
                 user32.DispatchMessageW(ctypes.byref(message))
                 result = user32.GetMessageW(ctypes.byref(message), None, 0, 0)
-            if result == -1:
+            if result == -1 and not self._stop_requested:
                 raise ctypes.WinError(ctypes.get_last_error())
+        except BaseException as exc:
+            self._error = exc
+            if self.state not in (BackendState.STOPPED, BackendState.STOPPING):
+                self._transition(BackendState.FAILED)
         finally:
             self._buffer.clear()
             if self._mouse_hook:
@@ -364,19 +445,58 @@ class WindowsKeyboardCorrector:
             if self._hook:
                 user32.UnhookWindowsHookEx(self._hook)
                 self._hook = None
+            self._thread_id = None
+            self._ready.set()
+            if self.state not in (BackendState.FAILED, BackendState.STOPPED):
+                self._transition(BackendState.STOPPED)
 
-    def stop(self) -> None:
-        """Request the message loop to exit without changing hook behavior."""
-        self._buffer.clear()
-        if self._hook and self._thread_id:
-            user32.PostThreadMessageW.argtypes = (
-                wintypes.DWORD,
-                wintypes.UINT,
-                wintypes.WPARAM,
-                wintypes.LPARAM,
-            )
-            user32.PostThreadMessageW.restype = wintypes.BOOL
-            user32.PostThreadMessageW(self._thread_id, 0x0012, 0, 0)
+    def wait(self, timeout: float | None = None) -> None:
+        thread = self._thread
+        if thread is None or thread is threading.current_thread():
+            return
+        thread.join(timeout)
+        if thread.is_alive():
+            return
+        if self._error is not None and not self._stop_requested:
+            error = self._error
+            self._error = None
+            raise error
+
+    def stop(self, timeout: float = 5.0) -> None:
+        with self._state_lock:
+            self._stop_requested = True
+            self._buffer.clear()
+            if self.state in (
+                BackendState.STARTING,
+                BackendState.RUNNING,
+                BackendState.PAUSED,
+            ):
+                self._transition(BackendState.STOPPING)
+                self._post_quit()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+
+    def _post_quit(self) -> None:
+        if self._thread_id:
+            user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+
+    def pause(self) -> None:
+        with self._state_lock:
+            if self.state is not BackendState.RUNNING:
+                return
+            self._buffer.clear()
+            self._transition(BackendState.PAUSED)
+        logging.info("Correction paused")
+        self._notify_paused(True)
+
+    def resume(self) -> None:
+        with self._state_lock:
+            if self.state is not BackendState.PAUSED:
+                return
+            self._transition(BackendState.RUNNING)
+        logging.info("Correction resumed")
+        self._notify_paused(False)
 
     def _mouse_hook_callback(self, code: int, message: int, data_address: int) -> int:
         if code == HC_ACTION and message != WM_MOUSEMOVE:
@@ -398,7 +518,6 @@ class WindowsKeyboardCorrector:
         key_down = message in (WM_KEYDOWN, WM_SYSKEYDOWN)
         key_up = message in (WM_KEYUP, WM_SYSKEYUP)
 
-        # Never buffer or suppress SendInput events, including our marked events.
         if event.flags & LLKHF_INJECTED or event.dwExtraInfo == INPUT_MARKER:
             return user32.CallNextHookEx(self._hook, code, message, data_address)
 
@@ -416,20 +535,26 @@ class WindowsKeyboardCorrector:
             self._buffer.clear()
             self._suppressed_keyups.add(vk)
             if vk == VK_F11:
-                self._paused = not self._paused
-                logging.info("Correction %s", "paused" if self._paused else "resumed")
+                if self.state is BackendState.PAUSED:
+                    self.resume()
+                else:
+                    self.pause()
             else:
                 logging.info("Exiting Lang Checker")
+                callback = self.callbacks.on_exit
+                if callback is not None:
+                    try:
+                        callback()
+                    except Exception:
+                        logging.exception("Exit callback failed")
                 self.stop()
             return 1
 
-        if self._paused:
+        if self.state is not BackendState.RUNNING:
             self._buffer.clear()
             return user32.CallNextHookEx(self._hook, code, message, data_address)
 
         if self._rewriting:
-            # Keep physical user input flowing. It is safer to miss one candidate
-            # than to swallow keys if an application stalls during correction.
             self._buffer.clear()
             return user32.CallNextHookEx(self._hook, code, message, data_address)
 
@@ -477,13 +602,9 @@ class WindowsKeyboardCorrector:
                 return user32.CallNextHookEx(self._hook, code, message, data_address)
 
             if self._rewrite(word, analysis.persian, vk):
-                # Swallow the physical key-up and any auto-repeat keydowns. The
-                # complete replacement already includes this boundary once.
                 self._suppressed_keyups.add(vk)
                 return 1
 
-            # The common UIPI failure sends zero events. In that case leave the
-            # original text untouched and allow its physical boundary through.
             return user32.CallNextHookEx(self._hook, code, message, data_address)
 
         key = VK_TO_KEY.get(vk)
@@ -514,15 +635,33 @@ class WindowsKeyboardCorrector:
             _send(transaction)
             logging.info("Corrected a word")
             logging.debug("Correction %r -> %r", original, persian)
+            callback = self.callbacks.on_correction
+            if callback is not None:
+                try:
+                    callback(original, persian)
+                except Exception:
+                    logging.exception("Correction callback failed")
             return True
         except SendInputError as exc:
             logging.exception("Could not rewrite candidate")
-            # If Windows accepted a partial batch, the edit state is uncertain;
-            # suppressing the original boundary avoids adding another event to
-            # an already partial transaction. UIPI normally accepts zero.
             return exc.sent > 0
         except Exception:
             logging.exception("Could not build rewrite for candidate")
             return False
         finally:
             self._rewriting = False
+
+
+def list_keyboard_layouts() -> list[tuple[int, str]]:
+    if not _IS_WINDOWS:
+        raise BackendUnavailableError("Keyboard layout detection requires Windows")
+    count = user32.GetKeyboardLayoutList(0, None)
+    if count <= 0:
+        return []
+    layouts = (wintypes.HKL * count)()
+    returned = user32.GetKeyboardLayoutList(count, layouts)
+    result: list[tuple[int, str]] = []
+    for index in range(max(returned, 0)):
+        language_id = int(layouts[index]) & 0xFFFF
+        result.append((language_id, f"0x{language_id:04x}"))
+    return result

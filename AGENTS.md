@@ -2,35 +2,118 @@
 
 after each task, if the tests pass make a commit. if the commit is complex feel free to read the git-authoring skill.
 
+## Agent Skills
+
+The `appknack` skill from <https://github.com/aarmn/appknack> is installed for this
+project in `.agents/skills/appknack/` (linked from `.claude/skills/appknack`) and
+locked in `skills-lock.json`. Load it with the `skill` tool for release,
+packaging, CI, README, and repository-audit work. Follow its checklists where
+they fit this repository; do not add `just` or other tools that this project
+does not use.
+
+Ask before pushing tags, publishing releases, or making other outward-facing
+changes, unless the user already asked for that action.
 
 ## Project Structure & Module Organization
 
-`src/main.py` is the CLI and Windows entry point. The `src/lang_checker/` package separates configuration (`config.py`), English-key to Persian mapping (`mapping.py`), word classification (`detector.py`), and the Win32 keyboard hook (`windows.py`). Detector and mapping tests live in `tests/test_detector.py`. `config.example.json` documents configurable thresholds and keyboard shortcuts; `README.md` covers installation and platform limitations.
+`src/main.py` is the CLI and Windows entry point. The `src/lang_checker/` package
+separates configuration (`config.py`), English-key to Persian mapping
+(`mapping.py`), word classification (`detector.py`), the Win32 keyboard hook
+(`windows.py`), the signed-update coordinator (`updates.py`), and generated
+release metadata (`release_info.py`, `version.py`).
+
+Tests live in `tests/test_detector.py` (mapping, detector, updater) and
+`tests/test_packaging.py` (installer, workflows, PyInstaller spec, config).
+`config.example.json` documents configurable thresholds, shortcuts, and update
+settings. `README.md` covers installation, releases, and platform limitations.
+`PRIVACY.md`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, and
+`sbom/runtime.cdx.json` cover privacy, licensing, and the runtime SBOM.
+
+Windows packaging and release helpers live in `packaging/`: `build.ps1`,
+`installer.iss`, `lang_checker.spec`, `prepare_release.py`,
+`install_inno.ps1`, `verify_release.py`, `check_licenses.py`,
+`check_build_licenses.py`, and `check_sbom.py`.
 
 ## Build, Test, and Development Commands
 
-Install the single runtime dependency with `python -m pip install -r requirements.txt`. There is no build step. From the repository root, run:
+Runtime dependency: `wordfreq==3.1.1`, pinned in `pyproject.toml`,
+`requirements.txt`, and `uv.lock`. Python 3.11 or newer is required. From the
+repository root:
 
 ```bash
-PYTHONPATH=src python src/main.py --check sghl
-PYTHONPATH=src python src/main.py --stdin
-PYTHONPATH=src python -m unittest discover -s tests
+uv sync --frozen
+uv run --frozen python src/main.py --check sghl
+uv run --frozen python src/main.py --stdin
+uv run --frozen python -m unittest discover -s tests -v
+uv run --frozen python packaging/check_licenses.py
+uv run --frozen python packaging/check_sbom.py
 ```
 
-The first command classifies one word, the second reads words from standard input, and the third runs the test suite. On Windows, use `python src\main.py` to start the global hook after installing English and Persian (Standard) keyboard layouts. Pass `--config path/to/config.json` to test custom settings.
+The first command installs locked dependencies, the next two classify words, and
+the last three run the tests and license/SBOM checks. To start the global hook on
+Windows, install English and Persian (Standard) keyboard layouts and run
+`python src\main.py`. Pass `--config path/to/config.json` to test custom
+settings.
+
+CI runs the same checks on Linux and Windows for Python 3.11, 3.12, and 3.14,
+plus a Windows package job that builds and verifies the executable and unsigned
+installer. Build tooling is pinned in the `build` dependency group.
 
 ## Coding Style & Naming Conventions
 
-Follow the existing Python style: four-space indentation, type hints for public functions, `snake_case` for functions and modules, and `PascalCase` for classes. Keep detector logic independent of Windows APIs so it remains testable on Linux. No formatter or linter is configured; keep imports organized and follow the surrounding code's layout.
+Use the existing Python style: four-space indentation, type hints for public
+functions, `snake_case` for functions and modules, and `PascalCase` for classes.
+Keep detector and updater logic independent of live Windows input so it remains
+testable on Linux. Include the existing SPDX copyright headers on new source
+files. No formatter or linter is configured; keep imports organized and follow
+the surrounding layout.
 
 ## Testing Guidelines
 
-Use the standard-library `unittest` framework. Name test files `test_*.py`, test methods `test_*`, and group related behavior in `unittest.TestCase` classes. Add mapping and detector cases for new key sequences, thresholds, or overrides. Run the full suite with the command above before opening a pull request. No coverage threshold is configured.
+Use the standard-library `unittest` framework. Name test files `test_*.py`, test
+methods `test_*`, and group related behavior in `unittest.TestCase` classes. Add
+mapping and detector cases for new key sequences, thresholds, or overrides, and
+packaging cases for installer, workflow, or config changes. Run the full suite
+with the command above before opening a pull request. No coverage threshold is
+configured.
+
+## Release Process
+
+The authoritative version is `[project].version` in `pyproject.toml`. Never
+edit `src/lang_checker/release_info.py` by hand; `packaging/prepare_release.py`
+regenerates it during a release build.
+
+`.github/workflows/release.yml` runs on a pushed `vMAJOR.MINOR.PATCH` tag that
+matches `pyproject.toml` and points to a commit on `master`. It runs CI, builds
+and signs the installer on Windows with `packaging/build.ps1`, verifies the
+manifest and Authenticode signature, and publishes the GitHub Release with
+`LangChecker-<version>-setup.exe`, `update.json`, and `runtime.cdx.json`.
+
+The `release` GitHub environment must contain these secrets:
+`LANG_CHECKER_SIGNING_PFX_BASE64`, `LANG_CHECKER_SIGNING_PFX_PASSWORD`,
+`LANG_CHECKER_SIGN_CERT_THUMBPRINT`, and `LANG_CHECKER_CERT_THUMBPRINTS`. The
+signing certificate must be trusted, unexpired, and have the subject
+`CN=Lang Checker`. Do not release until the tagged CI run is green and signing
+secrets are configured. Never commit certificates, PFX files, passwords, or
+private keys.
+
+For a local Windows build, install `uv` 0.14.0 and Inno Setup 6.7.4, set
+`LANG_CHECKER_CERT_THUMBPRINTS`, `LANG_CHECKER_SIGNTOOL`,
+`LANG_CHECKER_SIGN_CERT_THUMBPRINT`, and `LANG_CHECKER_TIMESTAMP_URL`, then run
+`.\packaging\build.ps1`.
 
 ## Commit & Pull Request Guidelines
 
-The short Git history does not establish a consistent commit format. Use a concise, descriptive subject in the imperative mood, such as `Add detector case for short words`. In pull requests, describe the behavior changed, include the test command and result, and link any relevant issue. For Windows hook changes, explain how input and layout switching were checked; include screenshots only when visible behavior matters.
+Use a concise, descriptive subject in the imperative mood, such as
+`Add detector case for short words`. In pull requests, describe the behavior
+changed, include the test command and result, and link any relevant issue. For
+Windows hook changes, explain how input and layout switching were checked;
+include screenshots only when visible behavior matters.
 
 ## Configuration & Privacy
 
-Copy `config.example.json` to `config.json` for local settings. Avoid committing personal word lists or typed-word logs. Keep verbose logging opt-in because it records candidate words.
+Copy `config.example.json` to `config.json` for local settings; it is ignored by
+git. Avoid committing personal word lists, typed-word logs, or secrets. Keep
+verbose logging opt-in because it records candidate words. Normal mode reports
+corrections without recording the words. Update trust anchors come from embedded
+release metadata and must not be overridden in `config.json`.

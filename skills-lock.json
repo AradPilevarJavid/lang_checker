@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "appknack": {
+      "commit": "4bd2958a72abafde41b0900df134ac00d20c4e80",
+      "computedHash": "55674ecf6ae2989772f5a5cdf3af670a84b873876e8606a1b3a91c8d9debd7d3",
+      "skillPath": "skills/appknack/SKILL.md",
+      "source": "aarmn/appknack",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

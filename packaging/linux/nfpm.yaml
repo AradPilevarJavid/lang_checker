@@ -1,0 +1,18 @@
+name: langchecker
+arch: __ARCH__
+platform: linux
+version: __VERSION__
+release: "1"
+section: utils
+priority: optional
+maintainer: Arad Pilevar
+description: |
+  Classify Persian words typed with the English keyboard layout.
+  This Linux package provides the command-line detector (--check and --stdin);
+  the global keyboard hook is Windows-only.
+homepage: https://github.com/AradPilevarJavid/lang_checker
+license: Apache-2.0
+contents:
+  - src: __ROOT__/dist/linux/root/usr/
+    dst: /usr
+    type: tree

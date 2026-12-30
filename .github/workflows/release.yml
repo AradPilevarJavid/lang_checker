@@ -1,7 +1,7 @@
 # Copyright 2026 Arad Pilevar
 # SPDX-License-Identifier: Apache-2.0
 
-name: Windows release
+name: Release
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing version tag to release, for example v0.2.0"
+        description: "Existing version tag to release, for example v0.3.0"
         required: true
         type: string
 
@@ -23,34 +23,59 @@ jobs:
     with:
       ref: ${{ inputs.tag || github.ref_name }}
 
-  release:
-    needs: test
-    runs-on: windows-latest
-    environment: release
-    permissions:
-      contents: write
+  validate:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Determine release tag
         id: release
-        shell: pwsh
         env:
           PUSH_TAG: ${{ github.ref_name }}
           MANUAL_TAG: ${{ inputs.tag }}
         run: |
-          $tag = if ($env:MANUAL_TAG) { $env:MANUAL_TAG } else { $env:PUSH_TAG }
-          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
-            throw "Release tag must match vMAJOR.MINOR.PATCH; received '$tag'."
-          }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-
-      - name: Check out tagged source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          tag="${MANUAL_TAG:-$PUSH_TAG}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must match vMAJOR.MINOR.PATCH; received '$tag'." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.release.outputs.tag }}
+          fetch-depth: 0
+      - name: Validate tag and authoritative version
+        id: version
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          if [ "v$version" != "$RELEASE_TAG" ]; then
+            echo "Tag $RELEASE_TAG does not match pyproject.toml version v$version." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Require released commit on master
+        run: |
+          git fetch origin master
+          if ! git merge-base --is-ancestor HEAD origin/master; then
+            echo "Release tag is not on master." >&2
+            exit 1
+          fi
+
+  windows-release:
+    needs: [test, validate]
+    runs-on: windows-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
           fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.11"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -58,25 +83,6 @@ jobs:
           version: "0.14.0"
           checksum: 4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f
           require-checksums: true
-
-      - name: Validate tag and authoritative version
-        id: version
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
-          if ("v$version" -ne $env:RELEASE_TAG) {
-            throw "Tag $($env:RELEASE_TAG) does not match pyproject.toml version v$version."
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
-
-      - name: Require released commit on master
-        shell: pwsh
-        run: |
-          git fetch origin master
-          git merge-base --is-ancestor HEAD origin/master
-          if ($LASTEXITCODE -ne 0) { throw "Release tag is not on master." }
 
       - name: Install verified Inno Setup
         shell: pwsh
@@ -116,7 +122,7 @@ jobs:
           if (-not $tool) { throw "Windows SDK signtool.exe was not found." }
           "LANG_CHECKER_SIGNTOOL=$($tool.FullName)" >> $env:GITHUB_ENV
           "LANG_CHECKER_TIMESTAMP_URL=https://timestamp.digicert.com" >> $env:GITHUB_ENV
-          "LANG_CHECKER_RELEASE_TAG=${{ steps.release.outputs.tag }}" >> $env:GITHUB_ENV
+          "LANG_CHECKER_RELEASE_TAG=${{ needs.validate.outputs.tag }}" >> $env:GITHUB_ENV
 
       - name: Build, sign, and generate update manifest
         shell: pwsh
@@ -125,7 +131,7 @@ jobs:
       - name: Verify release artifacts
         shell: pwsh
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
           $installer = "dist\release\LangChecker-$env:VERSION-setup.exe"
           $manifestPath = "dist\release\update.json"
@@ -147,19 +153,182 @@ jobs:
           Write-Host "Verified $installer"
           Write-Host "SHA-256: $hash"
 
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: |
+            dist/release/LangChecker-${{ needs.validate.outputs.version }}-setup.exe
+            dist/release/update.json
+            dist/release/runtime.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-release:
+    needs: [test, validate]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          require-checksums: true
+      - name: Install archive inspection tools
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - name: Build and verify Linux packages
+        run: ./packaging/build_linux.sh
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: |
+            dist/release/LangChecker-${{ needs.validate.outputs.version }}-linux-*.deb
+            dist/release/LangChecker-${{ needs.validate.outputs.version }}-linux-*.rpm
+            dist/release/LangChecker-${{ needs.validate.outputs.version }}-linux-*.AppImage
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-release:
+    name: macOS release (${{ matrix.arch }})
+    needs: [test, validate]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: ${{ matrix.arch == 'arm64' && '9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1' || '07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45' }}
+          require-checksums: true
+      - name: Build and verify macOS package
+        run: ./packaging/build_macos.sh
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/release/LangChecker-${{ needs.validate.outputs.version }}-macOS-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [validate, windows-release, linux-release, macos-release]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          fetch-depth: 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist/release
+      - name: Verify and checksum release assets
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp sbom/runtime.cdx.json dist/release/runtime.cdx.json
+          files=(
+            "LangChecker-$VERSION-setup.exe"
+            "LangChecker-$VERSION-linux-amd64.deb"
+            "LangChecker-$VERSION-linux-x86_64.rpm"
+            "LangChecker-$VERSION-linux-x86_64.AppImage"
+            "LangChecker-$VERSION-macOS-arm64.dmg"
+            "LangChecker-$VERSION-macOS-x86_64.dmg"
+            "update.json"
+            "runtime.cdx.json"
+          )
+          for file in "${files[@]}"; do
+            if [ ! -f "dist/release/$file" ]; then
+              echo "Missing release artifact: $file" >&2
+              exit 1
+            fi
+          done
+          for path in dist/release/*; do
+            name="$(basename "$path")"
+            found=""
+            for file in "${files[@]}"; do
+              if [ "$name" = "$file" ]; then found=1; break; fi
+            done
+            if [ -z "$found" ]; then
+              echo "Unexpected release artifact: $name" >&2
+              exit 1
+            fi
+          done
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+
+          release = pathlib.Path("dist/release")
+          version = os.environ["VERSION"]
+          manifest = json.loads((release / "update.json").read_text(encoding="utf-8"))
+          if manifest.get("version") != version:
+              raise SystemExit("update.json version does not match release version")
+          installer = release / f"LangChecker-{version}-setup.exe"
+          digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+          if manifest.get("sha256") != digest:
+              raise SystemExit("update.json SHA-256 does not match the installer")
+          if not str(manifest.get("installer_url", "")).endswith(
+              f"/LangChecker-{version}-setup.exe"
+          ):
+              raise SystemExit("update.json installer URL does not match the installer name")
+          PY
+          cd dist/release
+          LC_ALL=C sha256sum $(printf '%s\n' "${files[@]}" | LC_ALL=C sort) > SHA256SUMS
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        shell: pwsh
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          $installer = "dist\release\LangChecker-$env:VERSION-setup.exe"
-          $assets = @($installer, "dist\release\update.json", "dist\release\runtime.cdx.json")
-          gh release view $env:TAG --repo "${{ github.repository }}" *> $null
-          if ($LASTEXITCODE -eq 0) { throw "Release $env:TAG already exists; refusing to replace signed assets." }
-          gh release create $env:TAG $assets `
-            --repo "${{ github.repository }}" `
-            --verify-tag `
-            --title "Lang Checker $env:VERSION" `
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to replace signed assets." >&2
+            exit 1
+          fi
+          files=(
+            "LangChecker-$VERSION-setup.exe"
+            "LangChecker-$VERSION-linux-amd64.deb"
+            "LangChecker-$VERSION-linux-x86_64.rpm"
+            "LangChecker-$VERSION-linux-x86_64.AppImage"
+            "LangChecker-$VERSION-macOS-arm64.dmg"
+            "LangChecker-$VERSION-macOS-x86_64.dmg"
+            "update.json"
+            "runtime.cdx.json"
+            "SHA256SUMS"
+          )
+          assets=()
+          for file in "${files[@]}"; do
+            assets+=("dist/release/$file")
+          done
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Lang Checker $VERSION" \
             --generate-notes

@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +39,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
-          checksum: ${{ runner.os == 'Windows' && '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f' || '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9' }}
+          checksum: ${{ runner.os == 'Windows' && '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f' || runner.os == 'Linux' && '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9' || runner.arch == 'ARM64' && '9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1' || '07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45' }}
           require-checksums: true
       - name: Install locked project
         run: uv sync --frozen
@@ -51,6 +51,8 @@ jobs:
         run: uv run --frozen python src/main.py --check sghl
         env:
           PYTHONIOENCODING: utf-8
+      - name: Check CLI version
+        run: uv run --frozen python src/main.py --version
       - name: Import Windows hook
         if: runner.os == 'Windows'
         run: uv run --frozen python -c "import lang_checker.windows"
@@ -82,9 +84,12 @@ jobs:
           checksum: 4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f
           require-checksums: true
       - run: uv sync --frozen --group build
+      - run: uv run --frozen --group build python packaging/check_licenses.py
       - run: uv run --frozen --group build python packaging/check_build_licenses.py
+      - name: Prepare release metadata
+        run: uv run --frozen --group build python packaging/prepare_release.py prepare --allow-empty-thumbprints
       - run: uv run --frozen --group build python -m PyInstaller --clean --noconfirm packaging/lang_checker.spec
-      - run: uv run --frozen --group build python packaging/verify_release.py --pyinstaller dist/LangChecker/LangChecker.exe
+      - run: uv run --frozen --group build python packaging/verify_release.py --pyinstaller dist/LangChecker.exe
       - name: Install verified Inno Setup
         shell: pwsh
         run: .\packaging\install_inno.ps1
@@ -95,3 +100,50 @@ jobs:
           & $env:LANG_CHECKER_ISCC "/DAppVersion=$version" "packaging\installer.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
           uv run --frozen python packaging\verify_release.py --installer "dist\installer\LangChecker-$version-setup.exe"
+
+  linux-package:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          require-checksums: true
+      - name: Install archive inspection tools
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - name: Build and verify Linux packages
+        run: ./packaging/build_linux.sh
+
+  macos-package:
+    name: macOS package (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: ${{ matrix.arch == 'arm64' && '9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1' || '07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45' }}
+          require-checksums: true
+      - name: Build and verify macOS package
+        run: ./packaging/build_macos.sh

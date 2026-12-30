@@ -24,7 +24,7 @@ def project_version(root: Path) -> str:
     return version
 
 
-def thumbprints() -> tuple[str, ...]:
+def thumbprints(*, required: bool = True) -> tuple[str, ...]:
     raw = os.environ.get("LANG_CHECKER_CERT_THUMBPRINTS", "")
     values = tuple(
         value.replace(" ", "").upper()
@@ -32,6 +32,8 @@ def thumbprints() -> tuple[str, ...]:
         if value.strip()
     )
     if not values:
+        if not required:
+            return ()
         raise ValueError(
             "LANG_CHECKER_CERT_THUMBPRINTS must contain the release certificate thumbprint"
         )
@@ -88,11 +90,17 @@ def main() -> int:
     parser.add_argument("--installer", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--base-url", required=False)
+    parser.add_argument(
+        "--allow-empty-thumbprints",
+        action="store_true",
+        help="Allow non-Windows builds to embed a version without update trust anchors.",
+    )
     args = parser.parse_args()
     root = args.root.resolve()
     version = project_version(root)
     if args.command == "prepare":
-        write_release_info(root, version, thumbprints())
+        values = thumbprints(required=not args.allow_empty_thumbprints)
+        write_release_info(root, version, values)
         print(version)
         return 0
     if args.installer is None or args.output is None or not args.base_url:

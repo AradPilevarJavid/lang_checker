@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Arad Pilevar; SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="48" fill="#1f4e79"/>
+  <rect x="32" y="72" width="192" height="112" rx="16" fill="#f4f8fc"/>
+  <g fill="#1f4e79">
+    <rect x="50" y="90" width="24" height="18" rx="4"/>
+    <rect x="82" y="90" width="24" height="18" rx="4"/>
+    <rect x="114" y="90" width="24" height="18" rx="4"/>
+    <rect x="146" y="90" width="24" height="18" rx="4"/>
+    <rect x="178" y="90" width="28" height="18" rx="4"/>
+    <rect x="50" y="118" width="24" height="18" rx="4"/>
+    <rect x="82" y="118" width="24" height="18" rx="4"/>
+    <rect x="114" y="118" width="24" height="18" rx="4"/>
+    <rect x="146" y="118" width="24" height="18" rx="4"/>
+    <rect x="178" y="118" width="28" height="18" rx="4"/>
+    <rect x="50" y="146" width="36" height="18" rx="4"/>
+    <rect x="94" y="146" width="68" height="18" rx="4"/>
+    <rect x="170" y="146" width="36" height="18" rx="4"/>
+  </g>
+  <rect x="94" y="146" width="68" height="18" rx="4" fill="#e07a2f"/>
+</svg>

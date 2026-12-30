@@ -41,7 +41,7 @@ uv run --frozen --group build python packaging\check_build_licenses.py
 if ($LASTEXITCODE -ne 0) { throw "Build license inventory check failed." }
 uv run --frozen --group build python -m PyInstaller --clean --noconfirm packaging\lang_checker.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
-uv run --frozen --group build python packaging\verify_release.py --pyinstaller dist\LangChecker\LangChecker.exe
+uv run --frozen --group build python packaging\verify_release.py --pyinstaller dist\LangChecker.exe
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller content verification failed." }
 
 $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue

@@ -29,10 +29,14 @@ settings. `README.md` covers installation, releases, and platform limitations.
 `PRIVACY.md`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, and
 `sbom/runtime.cdx.json` cover privacy, licensing, and the runtime SBOM.
 
-Windows packaging and release helpers live in `packaging/`: `build.ps1`,
-`installer.iss`, `lang_checker.spec`, `prepare_release.py`,
-`install_inno.ps1`, `verify_release.py`, `check_licenses.py`,
-`check_build_licenses.py`, and `check_sbom.py`.
+Packaging and release helpers live in `packaging/`: `build.ps1`, `installer.iss`,
+`install_inno.ps1`, `build_linux.sh`, `build_macos.sh`, `lang_checker.spec`,
+`prepare_release.py`, `verify_release.py`, `check_licenses.py`,
+`check_build_licenses.py`, `check_sbom.py`, and `linux/` (desktop entry, icons,
+and `nfpm.yaml`). Windows builds the signed Inno installer. Linux builds `.deb`,
+`.rpm`, and AppImage with `langchecker` under `/usr/bin`; macOS builds arm64 and
+x86_64 DMGs containing the `LangChecker` command. Linux and macOS packages
+provide the command-line detector only because the global hook is Win32-specific.
 
 ## Build, Test, and Development Commands
 
@@ -44,20 +48,23 @@ repository root:
 uv sync --frozen
 uv run --frozen python src/main.py --check sghl
 uv run --frozen python src/main.py --stdin
+uv run --frozen python src/main.py --version
 uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python packaging/check_licenses.py
 uv run --frozen python packaging/check_sbom.py
 ```
 
-The first command installs locked dependencies, the next two classify words, and
-the last three run the tests and license/SBOM checks. To start the global hook on
-Windows, install English and Persian (Standard) keyboard layouts and run
-`python src\main.py`. Pass `--config path/to/config.json` to test custom
-settings.
+The first command installs locked dependencies, the next two classify words, the
+third prints the version, and the last three run the tests and license/SBOM
+checks. To start the global hook on Windows, install English and Persian
+(Standard) keyboard layouts and run `python src\main.py`. Pass
+`--config path/to/config.json` to test custom settings.
 
-CI runs the same checks on Linux and Windows for Python 3.11, 3.12, and 3.14,
-plus a Windows package job that builds and verifies the executable and unsigned
-installer. Build tooling is pinned in the `build` dependency group.
+CI runs the same checks on Linux, Windows, and macOS for Python 3.11, 3.12, and
+3.14, plus package jobs that build and verify the unsigned Windows installer,
+Linux `.deb`/`.rpm`/AppImage, and macOS DMGs (`packaging/build_linux.sh` and
+`packaging/build_macos.sh`). Build tooling is pinned in the `build` dependency
+group.
 
 ## Coding Style & Naming Conventions
 
@@ -79,15 +86,23 @@ configured.
 
 ## Release Process
 
-The authoritative version is `[project].version` in `pyproject.toml`. Never
-edit `src/lang_checker/release_info.py` by hand; `packaging/prepare_release.py`
-regenerates it during a release build.
+The authoritative version is `[project].version` in `pyproject.toml`; run
+`uv lock` after changing it. Never edit `src/lang_checker/release_info.py` by
+hand; `packaging/prepare_release.py` regenerates it during a release build
+(non-Windows builds pass `--allow-empty-thumbprints` because update trust anchors
+are used only by the Windows updater).
 
 `.github/workflows/release.yml` runs on a pushed `vMAJOR.MINOR.PATCH` tag that
 matches `pyproject.toml` and points to a commit on `master`. It runs CI, builds
-and signs the installer on Windows with `packaging/build.ps1`, verifies the
-manifest and Authenticode signature, and publishes the GitHub Release with
-`LangChecker-<version>-setup.exe`, `update.json`, and `runtime.cdx.json`.
+and signs the installer on Windows with `packaging/build.ps1`, builds Linux
+`.deb`/`.rpm`/AppImage with `packaging/build_linux.sh`, builds arm64 and x86_64
+macOS DMGs with `packaging/build_macos.sh`, verifies the manifest and
+Authenticode signature, creates `SHA256SUMS`, and publishes the GitHub Release
+with `LangChecker-<version>-setup.exe`, `LangChecker-<version>-linux-amd64.deb`,
+`LangChecker-<version>-linux-x86_64.rpm`,
+`LangChecker-<version>-linux-x86_64.AppImage`,
+`LangChecker-<version>-macOS-arm64.dmg`, `LangChecker-<version>-macOS-x86_64.dmg`,
+`update.json`, `runtime.cdx.json`, and `SHA256SUMS`.
 
 The `release` GitHub environment must contain these secrets:
 `LANG_CHECKER_SIGNING_PFX_BASE64`, `LANG_CHECKER_SIGNING_PFX_PASSWORD`,
@@ -100,7 +115,8 @@ private keys.
 For a local Windows build, install `uv` 0.14.0 and Inno Setup 6.7.4, set
 `LANG_CHECKER_CERT_THUMBPRINTS`, `LANG_CHECKER_SIGNTOOL`,
 `LANG_CHECKER_SIGN_CERT_THUMBPRINT`, and `LANG_CHECKER_TIMESTAMP_URL`, then run
-`.\packaging\build.ps1`.
+`.\packaging\build.ps1`. For a local Linux build run `./packaging/build_linux.sh`;
+for a local macOS build run `./packaging/build_macos.sh`.
 
 ## Commit & Pull Request Guidelines
 

@@ -4,9 +4,9 @@ A Windows-first Python utility that watches global keyboard input and corrects
 Persian words accidentally typed while an English keyboard layout is active.
 For example, `sghl` is replaced with `سلام`.
 
-The shipping path uses a native Win32 `WH_KEYBOARD_LL` hook and `SendInput`;
-Linux support is intentionally limited to command-line detector development and
-tests.
+The Windows shipping path uses a native Win32 `WH_KEYBOARD_LL` hook and
+`SendInput`. Linux and macOS release packages provide the command-line detector
+(`--check WORD` and `--stdin`); global keyboard correction is Windows-only.
 
 **Controls:** Ctrl+Alt+F11 pauses or resumes correction; Ctrl+Alt+F12 exits.
 See [PRIVACY.md](PRIVACY.md) for what the global hook reads and how updates work.
@@ -40,12 +40,14 @@ pip install -r requirements.txt
 python src\main.py
 ```
 
-## Build a user-facing Windows app
+## Build release packages
 
-The end-user distribution is a native Windows executable, not a Docker
+The end-user Windows distribution is a native Windows executable, not a Docker
 container. Docker is useful for reproducible build jobs, but it cannot provide
 the interactive desktop session required by the global Win32 keyboard hook and
 `SendInput`.
+
+### Windows
 
 Install `uv` 0.14.0 and Inno Setup 6.7.4 on a Windows build machine, then run:
 
@@ -58,9 +60,8 @@ $env:LANG_CHECKER_TIMESTAMP_URL = "https://timestamp.digicert.com"
 ```
 
 `packaging\build.ps1` reads the authoritative version from `pyproject.toml`,
-generates the bundled runtime release policy, builds
-`dist\LangChecker\LangChecker.exe`, invokes Inno Setup with the same version,
-signs the final installer, and writes:
+generates the bundled runtime release policy, builds `dist\LangChecker.exe`,
+invokes Inno Setup with the same version, signs the final installer, and writes:
 
 - `dist\release\LangChecker-<version>-setup.exe`
 - `dist\release\update.json`
@@ -83,18 +84,59 @@ installer. `LANG_CHECKER_SIGN_CERT_THUMBPRINT` selects the certificate from the
 Windows certificate store. They may be the same value, but are separate
 settings so certificate rotation can be reviewed explicitly.
 
+### Linux
+
+On a Linux x86_64 or arm64 build machine with `uv`, `curl`, `tar`, and
+`sha256sum`, run:
+
+```bash
+./packaging/build_linux.sh
+```
+
+The script generates release metadata from `pyproject.toml`, builds and
+verifies the PyInstaller executable, and writes:
+
+- `dist/release/LangChecker-<version>-linux-amd64.deb` (or `arm64.deb`)
+- `dist/release/LangChecker-<version>-linux-x86_64.rpm` (or `aarch64.rpm`)
+- `dist/release/LangChecker-<version>-linux-x86_64.AppImage` (or `aarch64.AppImage`)
+
+It downloads pinned copies of `nfpm`, `appimagetool`, and the AppImage runtime
+into `.build-tools/` and verifies their SHA-256 hashes. These packages install
+`langchecker` under `/usr/bin` (or inside the AppImage) and include the desktop
+entry, icon, license notices, and SBOM. They expose the command-line detector
+only; the global keyboard hook is Windows-only.
+
+### macOS
+
+On an arm64 or x86_64 Mac with `uv`, run:
+
+```bash
+./packaging/build_macos.sh
+```
+
+The script builds and verifies the PyInstaller executable and writes:
+
+- `dist/release/LangChecker-<version>-macOS-arm64.dmg`
+- `dist/release/LangChecker-<version>-macOS-x86_64.dmg`
+
+The disk image contains the `LangChecker` command-line binary, install notes,
+license notices, and the SBOM. Global keyboard correction is Windows-only, so
+use `LangChecker --check WORD` or `LangChecker --stdin` on macOS.
+
 ### Future release procedure
 
 `.github\workflows\ci.yml` runs the unit tests, CLI check, dependency check,
 and Windows hook import on pushes to `master` and pull requests. It tests
-Python 3.11, 3.12, and 3.14 on Linux and Windows. The release workflow runs
-the same checks for the tagged source before the signing job starts.
+Python 3.11, 3.12, and 3.14 on Linux, Windows, and macOS, then builds and
+verifies unsigned packages on Windows, Linux, and macOS. The release workflow
+runs the same checks for the tagged source before the release jobs start.
 
 Release automation is defined in
 `.github\workflows\release.yml`. A push of a tag matching `vMAJOR.MINOR.PATCH`
-starts the Windows release job. The workflow also supports manually rerunning
-an existing tag with `workflow_dispatch`; it always checks out that tag and
-validates it against `[project].version` in `pyproject.toml`.
+starts the release jobs for Windows, Linux, and macOS. The workflow also
+supports manually rerunning an existing tag with `workflow_dispatch`; it always
+checks out that tag and validates it against `[project].version` in
+`pyproject.toml`.
 
 Configure these GitHub Actions **environment secrets** in the `release`
 environment:
@@ -115,19 +157,20 @@ thumbprint to be in the allowlist.
 
 For a future release:
 
-1. Change only `[project].version` in `pyproject.toml`.
+1. Change `[project].version` in `pyproject.toml` and run `uv lock`.
 2. Commit and push the version change.
-3. Create and push the matching tag, for example `git tag v0.2.0; git push origin v0.2.0`.
-4. The workflow checks out that tag, installs Python/Inno Setup, imports the
+3. Create and push the matching tag, for example `git tag v0.3.0; git push origin v0.3.0`.
+4. The validation job checks the tag, version, and that the tag is on `master`.
+5. The Windows job checks out that tag, installs Python/Inno Setup, imports the
    signing PFX, locates the Windows SDK `signtool.exe`, and runs
-   `packaging\build.ps1`.
-5. The build generates the executable, invokes Inno Setup, signs the final
-   installer with SHA-256 and an RFC 3161 timestamp, verifies Windows reports
-   the expected trusted publisher, and generates the SHA-256 update manifest.
-6. CI independently verifies the artifact names, version, manifest URL,
-   manifest hash, and Authenticode status.
-7. CI creates the GitHub Release for the exact tag and uploads the installer,
-   `update.json`, and the CycloneDX runtime SBOM.
+   `packaging\build.ps1`. It builds, signs, and verifies the installer and
+   update manifest.
+6. The Linux job builds and verifies the `.deb`, `.rpm`, and AppImage. The
+   macOS jobs build and verify DMGs for arm64 and x86_64.
+7. The publish job checks all expected assets, verifies the update manifest,
+   creates `SHA256SUMS`, and creates the GitHub Release for the exact tag with
+   the installer, Linux packages, macOS disk images, `update.json`,
+   `runtime.cdx.json`, and `SHA256SUMS`.
 8. Test the published release from an older installed version. The running
    application uses `releases/latest/download/update.json`, so the published
    release must be the repository's latest release and the asset names must
@@ -150,8 +193,8 @@ Updates should be published as new signed installers. The helper functions in
 
 ```json
 {
-  "version": "0.2.0",
-  "installer_url": "https://example.invalid/releases/LangChecker-0.2.0-setup.exe",
+  "version": "0.3.0",
+  "installer_url": "https://example.invalid/releases/LangChecker-0.3.0-setup.exe",
   "sha256": "64-character-sha256-digest"
 }
 ```
@@ -241,10 +284,10 @@ and Ctrl+Alt+F12 to exit.
   not the older Windows **Persian** layout (`00000429`). The two differ on keys
   such as `M` and backslash.
 
-## Linux development
+## Linux and macOS command-line use
 
-The global Linux path is not a deployment feature. On Arch (or another Linux
-system), use:
+The global Linux and macOS paths are not deployment features. On Arch (or
+another Linux or macOS system), use:
 
 ```bash
 PYTHONPATH=src python src/main.py --check sghl
@@ -252,9 +295,12 @@ PYTHONPATH=src python src/main.py --stdin
 PYTHONPATH=src python -m unittest discover -s tests
 ```
 
-X11 and Wayland require materially different capture/injection mechanisms
-(Wayland commonly requires compositor support or an input daemon using
-`uinput`), so a superficial Linux global hook is deliberately not included.
+X11, Wayland, and macOS require materially different capture/injection
+mechanisms (Wayland commonly requires compositor support or an input daemon
+using `uinput`; macOS requires accessibility permissions), so a superficial
+global hook is deliberately not included. The released `.deb`, `.rpm`,
+AppImage, and macOS DMG packages therefore provide only the command-line
+detector.
 
 ## License and dependencies
 

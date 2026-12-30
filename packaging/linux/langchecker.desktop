@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lang Checker
+Comment=Classify Persian words typed with an English keyboard layout
+Exec=langchecker
+TryExec=langchecker
+Icon=langchecker
+Terminal=true
+Categories=Utility;
+Keywords=Persian;keyboard;layout;

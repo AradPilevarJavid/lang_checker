@@ -25,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to a JSON configuration file (defaults to ./config.json if present).",
     )
     parser.add_argument(
+        "--version",
+        action="version",
+        version=f"Lang Checker {__version__}",
+    )
+    parser.add_argument(
         "--check",
         metavar="WORD",
         help="Show how one English-key word is classified, then exit.",
